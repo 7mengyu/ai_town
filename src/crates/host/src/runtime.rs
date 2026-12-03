@@ -217,7 +217,14 @@ impl Runtime {
             | ClientMsg::SaveProp { .. }
             | ClientMsg::DeleteProp { .. }
             | ClientMsg::PlaceProp { .. }
-            | ClientMsg::RemoveProp { .. } => false,
+            | ClientMsg::RemoveProp { .. }
+            | ClientMsg::Content {
+                command:
+                    ContentCommand::Create { .. }
+                    | ContentCommand::Revise { .. }
+                    | ContentCommand::Withdraw { .. },
+                ..
+            } => false,
             ClientMsg::JoinResident { .. }
             | ClientMsg::SaveResidentTemplate { .. }
             | ClientMsg::GenerateResidentTemplate { .. }
@@ -240,7 +247,10 @@ impl Runtime {
             | ClientMsg::ValidateProp { .. }
             | ClientMsg::GetPlacementGrid { .. }
             | ClientMsg::PreviewPlacement { .. }
-            | ClientMsg::Content { .. }
+            | ClientMsg::Content {
+                command: ContentCommand::Detail { .. },
+                ..
+            }
             | ClientMsg::GetAgentConfig { .. }
             | ClientMsg::WatchResident { .. }
             | ClientMsg::GetPopulation
@@ -263,6 +273,35 @@ impl Runtime {
             .and_then(|(access, player)| access.role(player));
         if role == Some(Role::Admin) || (!admin_only && role == Some(Role::Owner)) {
             return None;
+        }
+        // 角色在所在处所署自己的名字贴新公告。内核继续确认公告栏地点与新编号。
+        if let (
+            Some(Role::Member),
+            ClientMsg::Content {
+                command:
+                    ContentCommand::Create {
+                        author,
+                        locale,
+                        board: Some(_),
+                        ..
+                    },
+                ..
+            },
+        ) = (role, msg)
+        {
+            let actor = self
+                .avatar_control
+                .actor_of(connection)
+                .and_then(|id| self.world.actor(id));
+            if actor.is_some_and(|a| {
+                a.present()
+                    && a.player_controlled()
+                    && !a.needs.body.dead
+                    && a.name == *author
+                    && a.locus.locale == *locale
+            }) {
+                return None;
+            }
         }
         Some(self.rejection(
             msg,

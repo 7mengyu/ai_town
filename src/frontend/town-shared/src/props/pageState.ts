@@ -4,6 +4,7 @@ import type { Appearance, BodyNeed, Definition, PropCatalog, PropView } from './
 import type { PlacingMap } from './placing'
 
 export interface PropsDeps {
+  canManage: boolean
   send: (m: ClientMsg) => void
   /** 到「书与公告」页读这一篇 */
   read: (id: string) => void

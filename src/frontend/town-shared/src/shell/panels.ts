@@ -167,12 +167,14 @@ export function createPanels(input: ShellInputs) {
     map.locateProp(id, locale)
   }
   const books = initBooks({
+    canManage,
     send,
     town: selectedMap.id,
     game,
     locate: locateProp,
   })
   const props = initProps({
+    canManage,
     send,
     game,
     read: (id) => {

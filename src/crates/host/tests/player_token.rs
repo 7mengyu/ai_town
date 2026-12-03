@@ -146,6 +146,91 @@ fn managed_world_commands_follow_current_owner_even_when_owner_leaves() {
 }
 
 #[test]
+fn managed_content_keeps_public_reads_and_posts_bound_to_a_controlled_actor() {
+    let mut town = players_town();
+    let mut definitions = read_json(&town.dir.join("props.json"));
+    for board in definitions
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .filter(|d| d["id"] == "test:water" || d["id"] == "test:bed")
+    {
+        board["bulletin_board"] = json!(true);
+    }
+    town.write("props.json", definitions);
+    let mut doc = read_json(&town.dir.join(MAP_2D));
+    doc["topology"]["entry"] = json!({"locale":"square","station":"arrive_square"});
+    doc["content_hash"] = json!(host::maps::hash(&doc));
+    town.write(MAP_2D, doc);
+
+    let mut internal = town.start();
+    let mut owner = connect_with_player(&internal, ALPHA).unwrap();
+    let mut member = connect_with_player(&internal, BETA).unwrap();
+    let baseline = state(&mut internal);
+    let content = |ws: &mut tungstenite::WebSocket<TcpStream>, command: Value| {
+        reply(
+            ws,
+            json!({"type":"content","world_id":baseline["world_id"],"request_id":"content","command":command}),
+            "prop_result",
+        )
+    };
+    let notice = json!({"operation":"create","id":"user:notice","locale":"square","board":"water","title":"聚会","author":"房主","text":"明天见"});
+    let detail = json!({"operation":"detail","id":"user:notice"});
+    let create = content(&mut owner, notice.clone());
+    assert_eq!(create["ok"], true, "{create}");
+    let revise = json!({"operation":"revise","id":"user:notice","expected_version":1,"title":"约会","author":"代改","text":"改动"});
+    let mut other = notice.clone();
+    other["id"] = json!("user:other");
+    let saved = read_json(&town.save())["world"]["contents"].clone();
+    assert!(!saved.is_null());
+    for denied in [
+        revise.clone(),
+        json!({"operation":"withdraw","id":"user:notice","expected_version":1}),
+        other.clone(),
+    ] {
+        assert_eq!(content(&mut member, denied)["ok"], false);
+    }
+    assert_eq!(
+        content(&mut member, detail.clone())["preview"]["content"]["text"],
+        "明天见"
+    );
+    assert_eq!(read_json(&town.save())["world"]["contents"], saved);
+    assert_eq!(content(&mut owner, revise)["ok"], true);
+
+    let entered = command(
+        &mut member,
+        &baseline,
+        1,
+        json!({"kind":"enter","name":"小明","appearance":{"marker":"明","color":"#387963"}}),
+    );
+    assert_eq!(entered["ok"], true, "{entered}");
+    let actor = &entered["state"]["actor"];
+    assert_eq!(actor["locus"]["locale"], "square");
+    assert_eq!(
+        content(&mut member, other.clone())["ok"],
+        false,
+        "不可冒用他人署名"
+    );
+    other["author"] = actor["name"].clone();
+    let mut remote = other.clone();
+    remote["id"] = json!("user:remote");
+    remote["locale"] = json!("home_1");
+    remote["board"] = json!("bed_home_1");
+    assert_eq!(content(&mut member, remote.clone())["ok"], false);
+    assert_eq!(
+        content(&mut owner, remote)["ok"],
+        true,
+        "远处公告栏本身有效"
+    );
+    let mut book = other.clone();
+    book.as_object_mut().unwrap().remove("board");
+    assert_eq!(content(&mut member, book)["ok"], false);
+    let posted = content(&mut member, other);
+    assert_eq!(posted["ok"], true, "{posted}");
+    assert_eq!(posted["preview"]["content"]["author"], actor["name"]);
+}
+
+#[test]
 fn managed_models_are_admin_only_and_replies_stay_private() {
     let mut town = players_town();
     let internal = town.start();

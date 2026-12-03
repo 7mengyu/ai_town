@@ -28,6 +28,7 @@ export interface ContentScope {
 }
 
 interface ContentHooks {
+  canManage: boolean
   /** 正文里的「在地图上定位」 */
   locate?: (id: string, locale: string) => void
   /** 列表里标「新」的作品 */
@@ -36,7 +37,7 @@ interface ContentHooks {
   seen?: (ids: string[]) => void
 }
 
-export function createContentManager(send: (m: ClientMsg) => void, hooks: ContentHooks = {}) {
+export function createContentManager(send: (m: ClientMsg) => void, hooks: ContentHooks) {
   const panel = new ContentPanel(send, hooks)
   return {
     el: panel.root,
@@ -133,12 +134,13 @@ class ContentPanel {
     })
     // 作品列表随后端的 props 广播自动更新（道具变化和保存成功后都会推），不需要刷新按钮
     const toolbar = el('div', '', 'props-controls content-toolbar')
-    toolbar.append(
-      button('新写一本书', () => this.start('book')),
-      button('张贴公告', () => this.start('bulletin')),
-      el('span', '', 'content-toolbar-gap'),
-      this.kind.el
-    )
+    if (hooks.canManage)
+      toolbar.append(
+        button('新写一本书', () => this.start('book')),
+        button('张贴公告', () => this.start('bulletin')),
+        el('span', '', 'content-toolbar-gap')
+      )
+    toolbar.append(this.kind.el)
     iconLabel(this.back, 'back', '全部作品')
     this.scopeLine.hidden = true
     this.root.append(
@@ -351,7 +353,7 @@ class ContentPanel {
     const foot = el('div', '', 'cd-foot')
     const locate = this.hooks.locate
     if (locate) foot.append(button('在地图上定位', () => locate(d.board ?? d.id, d.locale)))
-    if (t.kind === 'bulletin' && !d.withdrawn)
+    if (this.hooks.canManage && t.kind === 'bulletin' && !d.withdrawn)
       foot.append(
         button('修订公告', () => this.start('revise')),
         button('撤下公告', () =>

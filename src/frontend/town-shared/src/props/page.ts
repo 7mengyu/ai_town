@@ -170,17 +170,18 @@ class PropsPage implements PropsView {
       deps.game
     )
     this.say = announcer(this.page.status)
-    this.placing = deps.map
-      ? createPlacing({
-          map: deps.map,
-          catalog: () => this.state.catalog,
-          localeName: this.localeName,
-          refresh: () => deps.send({ type: 'get_props' }),
-          command: (kind, build, done) => this.sendWorldCommand(kind, build, done),
-          ask: (build) => this.ask(build),
-          openLibrary: () => this.openLibrary(),
-        })
-      : null
+    this.placing =
+      deps.canManage && deps.map
+        ? createPlacing({
+            map: deps.map,
+            catalog: () => this.state.catalog,
+            localeName: this.localeName,
+            refresh: () => deps.send({ type: 'get_props' }),
+            command: (kind, build, done) => this.sendWorldCommand(kind, build, done),
+            ask: (build) => this.ask(build),
+            openLibrary: () => this.openLibrary(),
+          })
+        : null
     this.bindEvents()
   }
 
@@ -260,25 +261,39 @@ class PropsPage implements PropsView {
     if (signature === this.cardSignature) return
     this.cardSignature = signature
     // 镇上其他东西在道具浮窗里看：镜头飞到这件，浮窗列出镇上有什么；地图不支持时开整页
-    const all = button('镇上的道具', () => {
-      this.closeCard()
-      if (this.placing) this.placing.browse(p.id)
-      else this.open(p.id)
-    })
-    const buttons = [all]
-    if (p.readable) {
-      all.className = 'ui-btn ghost'
-      buttons.unshift(
+    const buttons: HTMLElement[] = []
+    if (p.readable || p.bulletin_board)
+      buttons.push(
         button(
-          '阅读全文',
+          p.readable ? '阅读全文' : '看上面的公告',
           () => {
             this.closeCard()
-            this.deps.read(p.id)
+            if (p.readable) this.deps.read(p.id)
+            else this.deps.openBoard(p.id)
           },
           'primary'
         )
       )
-    } else all.className = 'primary'
+    if (this.deps.canManage) {
+      buttons.push(
+        button(
+          '镇上的道具',
+          () => {
+            this.closeCard()
+            if (this.placing) this.placing.browse(p.id)
+            else this.open(p.id)
+          },
+          buttons.length ? 'ui-btn ghost' : 'primary'
+        )
+      )
+    } else if (p.on_map !== false) {
+      buttons.push(
+        button('在地图上定位', () => {
+          this.closeCard()
+          this.deps.onLocate(p.board ?? p.id, p.locale)
+        })
+      )
+    }
     body.replaceChildren()
     renderPropDetail(body, p, {
       localeName: this.localeName,
@@ -299,6 +314,10 @@ class PropsPage implements PropsView {
   }
 
   open(id?: string) {
+    if (!this.deps.canManage) {
+      if (id) this.openCard(id)
+      return
+    }
     const { page } = this
     this.closeCard()
     this.placing?.exit()

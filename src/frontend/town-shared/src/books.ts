@@ -38,6 +38,7 @@ function saveSeen(town: string, seen: Seen) {
 const counts = (p: PropView) => !!p.readable && !p.withdrawn && p.readable.origin.kind !== 'player'
 
 export function initBooks(deps: {
+  canManage: boolean
   send: (m: ClientMsg) => void
   /** 小镇编号：看过的作品按小镇分开记 */
   town: string
@@ -59,6 +60,7 @@ export function initBooks(deps: {
     deps.game
   )
   const content = createContentManager(deps.send, {
+    canManage: deps.canManage,
     locate: (id, locale) => {
       if (close()) deps.locate(id, locale)
     },

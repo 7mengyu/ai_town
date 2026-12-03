@@ -23,15 +23,7 @@ async function until(predicate, description) {
 }
 
 // 只替换浏览器 DOM/画像，不替换开局、世界设定、选择控件或任何持久化规则。
-function page(
-  prefab,
-  endpoint,
-  modelOptions = [],
-  interruptKind,
-  beforeCut,
-  ordinary = false,
-  access = {}
-) {
+function browserDom() {
   class Element {
     children = []
     attributes = new Map()
@@ -43,7 +35,20 @@ function page(
     open = false
     className = ''
     textContent = ''
-    classList = { toggle() {}, add() {}, remove() {} }
+    classList = {
+      toggle() {},
+      add() {},
+      remove() {},
+      contains: (name) => this.className.split(' ').includes(name),
+    }
+    get childElementCount() {
+      return this.children.length
+    }
+    contains() {
+      return false
+    }
+    remove() {}
+    scrollIntoView() {}
     constructor(tag) {
       this.tag = tag
     }
@@ -101,7 +106,11 @@ function page(
   body.append(flags)
   const document = {
     body,
+    documentElement: new Element('html'),
+    addEventListener() {},
+    removeEventListener() {},
     createElement: (tag) => new Element(tag),
+    createTextNode: (text) => text,
     getElementById: (id) => body.querySelector(`#${id}`),
     querySelectorAll: (selector) => body.querySelectorAll(selector),
   }
@@ -116,6 +125,14 @@ function page(
     const scope = {
       exports,
       document,
+      AbortController,
+      Option: Element,
+      window: {
+        addEventListener() {},
+        setInterval: () => 1,
+        clearInterval() {},
+        matchMedia: () => ({ matches: false }),
+      },
       localStorage: {
         getItem: (key) => storage.get(key),
         setItem: (key, value) => storage.set(key, value),
@@ -141,7 +158,7 @@ function page(
         if (dependency.endsWith('/game/icons'))
           return { iconLabel() {}, gameIcon: () => new Element('span') }
         if (dependency.endsWith('/platform'))
-          return { isTouch: () => false, isCompact: () => false }
+          return { isTouch: () => false, isCompact: () => false, onBack: () => () => {} }
         const resolved = path.relative(
           path.join(root, 'frontend/town-shared/src'),
           path.resolve(path.dirname(filename), dependency === '.' ? './index' : dependency)
@@ -158,6 +175,19 @@ function page(
     )
     return exports
   }
+  return { body, document, load, timers }
+}
+
+function page(
+  prefab,
+  endpoint,
+  modelOptions = [],
+  interruptKind,
+  beforeCut,
+  ordinary = false,
+  access = {}
+) {
+  const { body, load, timers } = browserDom()
   const fixture = prefab ?? load('prefabs/swordholder.ts').swordholder
   const messages = []
   const sent = []
@@ -640,6 +670,95 @@ test(
     }
   }
 )
+
+test('地图道具卡与物品栏详情按身份提供操作，书与公告共用同一管理权限', () => {
+  for (const canManage of [false, true]) {
+    const { body, document, load } = browserDom()
+    for (const id of ['map', 'obs-view']) {
+      const area = document.createElement('div')
+      area.id = id
+      body.append(area)
+    }
+    const sent = []
+    const props = load('props/page.ts').initProps({
+      canManage,
+      game: true,
+      map: {},
+      send: (m) => sent.push(m),
+      onUpdate() {},
+      onLocate() {},
+    })
+    const prop = { id: 'notice', name: '公告', locale: 'square', actions: [], on_map: true }
+    const catalog = {
+      world_id: 'w',
+      definitions: [],
+      instances: [prop],
+      locations: [],
+      capabilities: { needs: [] },
+    }
+    props.handleMsg({ type: 'props', catalog })
+    props.card(prop.id)
+    const buttons = (node) => node.querySelectorAll('button').map((b) => b.textContent)
+    const mapManagement = buttons(body.querySelector('.prop-card')).includes('镇上的道具')
+    const inventory = document.createElement('div')
+    load('info/inventory.ts')
+      .createInventoryView(inventory, props.open)
+      .render({
+        used: 1,
+        capacity: 1,
+        slots: [{ name: prop.name, quantity: 1, items: [prop.id], actions: [] }],
+      })
+    inventory.querySelector('button').onclick()
+    const fullPage = props.isOpen()
+    const removal = fullPage && buttons(body.querySelector('#props-view')).includes('移除这个道具')
+    const books = load('props/content.ts').createContentManager((m) => sent.push(m), { canManage })
+    books.handleMsg({ type: 'props', catalog })
+    books.show(prop.id)
+    const request = sent.at(-1)
+    assert.equal(request.command.operation, 'detail')
+    books.handleMsg({
+      type: 'prop_result',
+      request_id: request.request_id,
+      ok: true,
+      preview: {
+        id: prop.id,
+        locale: prop.locale,
+        versions: [],
+        withdrawn: false,
+        content: {
+          kind: 'bulletin',
+          author: '作者',
+          title: '告示',
+          text: '正在阅读',
+          origin: { kind: 'player' },
+          version: 1,
+        },
+      },
+    })
+    assert.equal(books.el.querySelector('.content-body').textContent, '正在阅读')
+    assert.equal(buttons(books.el).includes('修订公告'), canManage)
+    assert.equal(buttons(books.el).includes('撤下公告'), canManage)
+    assert.deepEqual(
+      {
+        mapManagement,
+        placing: Boolean(props.placing),
+        fullPage,
+        removal,
+        write: buttons(books.el).includes('新写一本书'),
+        post: buttons(books.el).includes('张贴公告'),
+      },
+      {
+        mapManagement: canManage,
+        placing: canManage,
+        fullPage: canManage,
+        removal: canManage,
+        write: canManage,
+        post: canManage,
+      }
+    )
+    if (!canManage) assert.equal(body.querySelector('.prop-card').hidden, false)
+  }
+})
 
 test('多人管理员与房主首次进入普通小镇可直接填写世界观，预制小镇保留开局入口', () => {
   // 管理服务对管理员、房主都返回 canManage，开局只依赖这个本镇权限。
