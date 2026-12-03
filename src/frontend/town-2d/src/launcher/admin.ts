@@ -2,8 +2,16 @@
 // 与 /api/towns 的管理接口，服务端独立校验管理员身份；这里只负责把结果画出来。
 import { button, el } from 'town-shared/dom'
 import { errorText } from 'town-shared/format'
+import type { ResidentTemplate, TemplateFields } from 'town-shared/protocol'
+import { EMPTY_FIELDS, templateForm, textarea } from 'town-shared/residents/form'
 import { request } from './api'
 import type { Account } from './account'
+import {
+  libraryEditorApply,
+  libraryEditorFor,
+  libraryEditorSave,
+  type LibraryEditor,
+} from './libraryLogic'
 import './account.css'
 
 interface UserEntry {
@@ -43,7 +51,8 @@ export function createAdminConsole() {
   const usersSection = el('section', '', 'admin-section')
   const codesSection = el('section', '', 'admin-section')
   const worldsSection = el('section', '', 'admin-section')
-  body.append(usersSection, codesSection, worldsSection, status)
+  const librarySection = el('section', '', 'admin-section')
+  body.append(usersSection, codesSection, worldsSection, librarySection, status)
   dialog.append(head, body)
   document.body.append(dialog)
 
@@ -51,6 +60,7 @@ export function createAdminConsole() {
   let users: UserEntry[] = []
   let codes: CodeEntry[] = []
   let towns: TownEntry[] = []
+  let templates: ResidentTemplate[] = []
   let details = new Map<string, MemberList | null>()
 
   function setStatus(text: string, bad = false) {
@@ -59,14 +69,16 @@ export function createAdminConsole() {
   }
 
   async function load() {
-    const [userList, codeList, townList] = await Promise.all([
+    const [userList, codeList, townList, libraryList] = await Promise.all([
       request<{ users: UserEntry[] }>('/api/admin/users'),
       request<{ codes: CodeEntry[] }>('/api/admin/codes'),
       request<{ towns: TownEntry[] }>('/api/towns'),
+      request<{ templates: ResidentTemplate[] }>('/api/admin/library'),
     ])
     users = userList.users
     codes = codeList.codes
     towns = townList.towns
+    templates = libraryList.templates
     const members = await Promise.all(
       towns.map((town) =>
         request<MemberList>(`/api/towns/${encodeURIComponent(town.id)}/members`).catch(() => null)
@@ -96,6 +108,7 @@ export function createAdminConsole() {
     renderUsers()
     renderCodes()
     renderWorlds()
+    renderLibrary()
   }
 
   function renderUsers() {
@@ -155,7 +168,9 @@ export function createAdminConsole() {
                   method: 'POST',
                   body: { admin: !user.admin },
                 })
-                return user.admin ? `已撤销“${user.nickname}”的管理员` : `已授予“${user.nickname}”管理员`
+                return user.admin
+                  ? `已撤销“${user.nickname}”的管理员`
+                  : `已授予“${user.nickname}”管理员`
               })
           ),
           button(
@@ -182,11 +197,13 @@ export function createAdminConsole() {
       row.append(who, actions, reset)
       list.append(row)
     }
-    const createCode = button('生成注册码', () =>
-      void act(async () => {
-        await request('/api/admin/codes', { method: 'POST', body: {} })
-        return '注册码已生成'
-      })
+    const createCode = button(
+      '生成注册码',
+      () =>
+        void act(async () => {
+          await request('/api/admin/codes', { method: 'POST', body: {} })
+          return '注册码已生成'
+        })
     )
     usersSection.replaceChildren(
       el('h2', '用户'),
@@ -242,13 +259,15 @@ export function createAdminConsole() {
               : `已撤销“${town.name}”的房主`
           })
         }),
-        button('查看邀请码', () =>
-          void act(async () => {
-            const { code } = await request<{ code: string }>(
-              `/api/towns/${encodeURIComponent(town.id)}/invite`
-            )
-            return `“${town.name}”的邀请码：${code}`
-          })
+        button(
+          '查看邀请码',
+          () =>
+            void act(async () => {
+              const { code } = await request<{ code: string }>(
+                `/api/towns/${encodeURIComponent(town.id)}/invite`
+              )
+              return `“${town.name}”的邀请码：${code}`
+            })
         ),
         button('重置邀请码', () => {
           if (!window.confirm(`重置“${town.name}”的邀请码？旧邀请码会立刻失效。`)) return
@@ -267,6 +286,157 @@ export function createAdminConsole() {
     worldsSection.replaceChildren(
       el('h2', '世界'),
       el('p', '管理员看得到服务器上的全部世界，可指派房主、查看与重置邀请码。', 'admin-hint'),
+      list
+    )
+  }
+
+  // ---------- 角色库：管理员维护全局模板，玩家从里面新建自己的角色 ----------
+  const libraryEditor = el('dialog', '', 'admin-library-editor')
+  const libraryForm = el('form', '', 'admin-library-form')
+  const libraryEditorTitle = el('h2')
+  const libraryBody = el('div', '', 'admin-library-body')
+  const libraryStatus = el('p', '', 'admin-status')
+  const libraryFoot = el('div', '', 'admin-library-foot')
+  const librarySave = button('保存', () => void saveLibrary(), 'primary')
+  const libraryCancel = button('取消', () => libraryEditor.close())
+  libraryFoot.append(libraryCancel, librarySave)
+  const brief = textarea('', 2, '例如：一个爱钓鱼、话不多的老渔夫，早起晚归，喜欢在渔港待着')
+  const generateStatus = el('span', '', 'dim')
+  const generate = button('用模型生成', () => void generateLibrary(), 'primary')
+  const aiRow = el('div', '', 'row')
+  aiRow.append(generate, generateStatus)
+  const ai = el('div', '', 'rv-ai')
+  ai.append(
+    el('strong', '用一句话描述这个人，让模型帮你填'),
+    brief,
+    aiRow,
+    el('span', '调用一次模型；生成的内容只填进表单，保存前可以随意改。', 'dim')
+  )
+  const formHolder = el('div')
+  libraryBody.append(ai, formHolder)
+  libraryForm.append(libraryEditorTitle, libraryBody, libraryStatus, libraryFoot)
+  libraryEditor.append(libraryForm)
+  document.body.append(libraryEditor)
+  let editor: LibraryEditor | null = null
+  let editorForm: ReturnType<typeof templateForm> | null = null
+
+  function setEditorStatus(text: string, bad = false) {
+    libraryStatus.textContent = text
+    libraryStatus.classList.toggle('is-bad', bad)
+  }
+
+  function openLibraryEditor(template?: ResidentTemplate) {
+    editor = libraryEditorFor(template?.fields ?? EMPTY_FIELDS, template)
+    editorForm = templateForm(editor.fields, () => {}, [])
+    formHolder.replaceChildren(editorForm.form)
+    libraryEditorTitle.textContent = template ? `编辑 ${template.fields.name}` : '新建角色'
+    brief.value = ''
+    generate.disabled = false
+    generateStatus.className = 'dim'
+    generateStatus.textContent = ''
+    setEditorStatus('')
+    if (!libraryEditor.open) libraryEditor.showModal()
+    editorForm.focusName()
+  }
+
+  async function generateLibrary() {
+    if (!editor || !editorForm) return
+    const text = brief.value.trim()
+    if (!text) {
+      generateStatus.className = 'drop'
+      generateStatus.textContent = '请先写一句话描述'
+      return
+    }
+    generate.disabled = true
+    generateStatus.className = 'dim'
+    generateStatus.textContent = '正在生成，通常十几秒…'
+    try {
+      const result = await request<{ fields: TemplateFields }>('/api/admin/library/generate', {
+        method: 'POST',
+        body: { brief: text },
+      })
+      editor = libraryEditorApply(editor, result.fields)
+      editorForm.fill(result.fields)
+      generateStatus.className = 'dim'
+      generateStatus.textContent = '已填入表单，可以继续修改'
+    } catch (error) {
+      generateStatus.className = 'drop'
+      generateStatus.textContent = `生成失败：${errorText(error)}`
+    } finally {
+      generate.disabled = false
+    }
+  }
+
+  async function saveLibrary() {
+    if (!editor || !editorForm) return
+    const fields = editorForm.collect()
+    if (!fields.name) {
+      setEditorStatus('姓名必填', true)
+      editorForm.focusName()
+      return
+    }
+    editor = { ...editor, fields }
+    const wasEdit = !!editor.editing
+    librarySave.disabled = true
+    setEditorStatus('保存中…')
+    try {
+      await request<{ template: ResidentTemplate }>('/api/admin/library', {
+        method: 'POST',
+        body: libraryEditorSave(editor),
+      })
+      libraryEditor.close()
+      await load()
+      setStatus(wasEdit ? '角色已保存' : '角色已新建')
+    } catch (error) {
+      setEditorStatus(errorText(error), true)
+    } finally {
+      librarySave.disabled = false
+    }
+  }
+
+  function renderLibrary() {
+    const list = el('div', '', 'admin-list')
+    for (const template of templates) {
+      const row = el('div', '', 'admin-row')
+      const info = el('div', '', 'admin-who')
+      info.append(
+        el('b', template.fields.name),
+        el('span', template.builtin ? '自带' : '自定义', 'ui-chip')
+      )
+      if (template.archived) info.append(el('span', '已归档', 'ui-chip'))
+      info.append(el('span', `第 ${template.version} 版`, 'admin-note'))
+      if (template.fields.intro) info.append(el('span', template.fields.intro, 'admin-note'))
+      if (template.fields.tags.length)
+        info.append(el('span', template.fields.tags.join(' · '), 'admin-note'))
+      const actions = el('div', '', 'admin-actions')
+      if (!template.builtin) actions.append(button('编辑', () => openLibraryEditor(template)))
+      actions.append(
+        button(template.archived ? '恢复' : '归档', () => {
+          void act(async () => {
+            await request(
+              `/api/admin/library/${encodeURIComponent(template.template_id)}/archive`,
+              {
+                method: 'POST',
+                body: { expected_version: template.version, archived: !template.archived },
+              }
+            )
+            return template.archived
+              ? `已恢复“${template.fields.name}”`
+              : `已归档“${template.fields.name}”`
+          })
+        })
+      )
+      row.append(info, actions)
+      list.append(row)
+    }
+    librarySection.replaceChildren(
+      el('h2', '角色库'),
+      el(
+        'p',
+        '玩家从角色库选择角色新建。自带角色只读，自定义角色可以编辑；归档后玩家不再能选。',
+        'admin-hint'
+      ),
+      button('新建角色', () => openLibraryEditor(), 'primary'),
       list
     )
   }

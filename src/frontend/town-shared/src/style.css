@@ -100,6 +100,7 @@ select {
     #usage-title,
     #books-title,
     #residents-title,
+    #characters-title,
     #settings-title,
     #props-title
   ) {
@@ -113,6 +114,7 @@ select {
 }
 /* 村民、消耗、书与公告页的正文：可滚动，内容居中，最宽 1200 像素 */
 #residents-page,
+#characters-page,
 #usage-page,
 #books-page {
   flex: 1;
@@ -2304,7 +2306,8 @@ button.primary {
   .rv-form {
     grid-template-columns: 1fr;
   }
-  #residents-page {
+  #residents-page,
+  #characters-page {
     padding: 12px;
   }
   .resident-wardrobe {

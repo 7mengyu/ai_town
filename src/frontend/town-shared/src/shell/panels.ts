@@ -5,6 +5,8 @@ import { createAvatar } from '../avatar/controller'
 import { currentPlayerId } from '../avatar/playerId'
 import type { GameAudio } from '../audio/controller'
 import { initBooks } from '../books'
+import { initCharactersPanel } from '../characters/panel'
+import { isMultiplayerEndpoint } from '../characters/logic'
 import { ChatBubbles } from '../chat/bubbles'
 import { createChatHistory } from '../chat/history'
 import { unclaimedReceipt, type Receipt, type SaveCommand } from '../connection'
@@ -229,6 +231,12 @@ export function createPanels(input: ShellInputs) {
     connectModel: () => modelWait.connect(),
     joined,
     library: (cards) => emptyTown.setLibrary(cards),
+    // 角色面板借用化身控制器收回和交还角色，不自己发 Avatar 协议
+    avatar: {
+      possess: (resident) => avatar.possess(resident),
+      release: () => avatar.release(),
+      resident: () => avatar.resident(),
+    },
     // 消耗页算钱：村民按自己用的模型，不给编号时按小镇默认的模型
     price: (id) => priceOf(id ? modelWait.modelOf(id) : models.options()[0]),
   })
@@ -367,10 +375,12 @@ function createOpeners(parts: {
   const guarded = (go: () => void) => async () => {
     if (await avatar.release()) go()
   }
+  // 多人小镇没有世界内的村民库和邀请：那一格打开玩家自己的角色面板
+  const characters = () => pages.characters.open()
   return {
-    residents: guarded(() => pages.residents.open()),
-    newVillager: guarded(() => pages.residents.create()),
-    library: guarded(() => pages.residents.open('library')),
+    residents: pages.multiplayer ? characters : guarded(() => pages.residents.open()),
+    newVillager: pages.multiplayer ? characters : guarded(() => pages.residents.create()),
+    library: pages.multiplayer ? characters : guarded(() => pages.residents.open('library')),
     // 「道具」开关道具浮窗；地图不支持摆道具时打开整页
     props: guarded(() => (props.placing ? props.placing.toggle() : props.open())),
     books: guarded(() => books.open()),
@@ -396,6 +406,11 @@ function createPages(
     joined: (list: JoinOutcome[], failed: string[], model: ModelOption | null) => void
     library: (cards: TemplateCard[]) => void
     price: (residentId?: string) => Price | null
+    avatar: {
+      possess(resident: string): Promise<boolean>
+      release(): Promise<boolean>
+      resident(): string | null
+    }
   }
 ) {
   const { map, events, localeName, send, game } = input
@@ -442,6 +457,14 @@ function createPages(
       panels.overlay(true)
     },
   })
+  const characters = initCharactersPanel({
+    town: input.selectedMap.id,
+    avatar: panels.avatar,
+    onOverlayOpen: () => {
+      infoPanel.collapse()
+      panels.overlay(true)
+    },
+  })
   const speeds = installSpeedBar(send, session.setSpeed, input.normalSpeed)
   // HD-2D 暂停和自动快进时显示提示，空格开始运行
   const pauseHint = game
@@ -451,7 +474,16 @@ function createPages(
         (speed) => (speed > 0 ? speeds.start() : (speeds.choose(speed), true)),
         input.normalSpeed
       )
-  return { diary, memory, usage, residents, speeds, pauseHint }
+  return {
+    diary,
+    memory,
+    usage,
+    residents,
+    characters,
+    speeds,
+    pauseHint,
+    multiplayer: isMultiplayerEndpoint(input.selectedMap.endpoint),
+  }
 }
 
 /** 登记到外壳的各面板 */
@@ -470,6 +502,7 @@ interface RegisteredParts {
   infoPanel: ReturnType<typeof initInfoPanel>
   strip: ReturnType<typeof createResidentStrip>
   residents: ReturnType<typeof initResidentsPage>
+  characters: ReturnType<typeof initCharactersPanel>
   usage: ReturnType<typeof initUsage>
   books: ReturnType<typeof initBooks>
   models: ReturnType<typeof createModelSession>
@@ -581,6 +614,7 @@ function register(input: ShellInputs, p: RegisteredParts) {
     // 排在信息栏后面：第一份名册替玩家选中的人，头像条同一拍就高亮
     p.strip,
     p.residents,
+    p.characters.panel,
     p.usage,
     // 书与公告只旁听道具目录，要排在道具页前面：道具页收到目录就认领了
     p.books.panel,

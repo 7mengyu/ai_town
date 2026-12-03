@@ -195,6 +195,18 @@ export function startGameShell(
     menu,
     avatar: panels.avatar,
   })
+  // 多人小镇的「居民」入口负责自己的角色，不再进世界内的村民管理
+  if (panels.multiplayer) {
+    const menuEntry = document.getElementById('menu-residents')
+    if (menuEntry) {
+      const title = menuEntry.querySelector('b')
+      const note = menuEntry.querySelector('small')
+      if (title) title.textContent = '角色'
+      if (note) note.textContent = '角色库 · 控制'
+    }
+    const dockEntry = document.querySelector('[data-dock="residents"] span')
+    if (dockEntry) dockEntry.textContent = '角色'
+  }
   back.front()
   const musicPlayer = createMusicPlayer(audio.music, {
     host: $('map'),

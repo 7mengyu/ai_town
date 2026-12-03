@@ -142,6 +142,18 @@
   <main id="residents-page"></main>
 </div>
 
+<!-- 角色页：多人小镇里从角色库新建自己的角色、收回或交还 AI（characters/panel.ts）。
+     只走管理服务的角色接口；单机小镇仍用村民页 -->
+<div id="characters-view" class="page-view" hidden>
+  <header id="characters-topbar" class="page-topbar">
+    <button id="characters-back">← 返回地图</button>
+    <span id="characters-title">角色</span>
+    <span class="spacer"></span>
+    <span class="dim">每人一个角色</span>
+  </header>
+  <main id="characters-page"></main>
+</div>
+
 <!-- 设定中心：整页替换地图页 -->
 <div id="settings-view" class="page-view" hidden>
   <header id="settings-topbar" class="page-topbar">
