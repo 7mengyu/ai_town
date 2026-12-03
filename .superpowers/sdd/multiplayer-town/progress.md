@@ -78,3 +78,12 @@ Task 3: fix round 1/5 (1 addressed, 1 open — I2道具入口已解决；I1角�
 Task 3: fix round 2/5 starting (1 open — I1在线控制校验；base ff18aee9).
 Task 3: fix round 2/5 (1 addressed, 0 open — I1在线控制已解决；commits ff18aee9..c238200d). 新增问题0，I2上一轮已通过。
 Task 3: complete (commits d9e1c7c6..c238200d, 1 minor deferred). 实现f99feba4、修复ff18aee9/c238200d；初始完整Rust262通过，修复后managed_5通过与在线租约回归1通过；最新前端全量63通过/2平台跳过，fmt/typecheck/build通过。全部Important已收口，Minor3撤销访问后重试提示留最后核对，手工验收未执行。
+Task 4: starting (base 7a96994b), fresh implementer t44_implement. 用户已获T4.3小阶段完成通知；优先复用角色面板和玩家HUD，检查实际窄屏可用性，保持T4.3只读/权限规则。T4.5继续留最后讨论，未启动长期运行。
+- T4.4实现87c1a834、报告2cf211f0，前端完整64通过/2Windows跳过，typecheck/build通过，Chrome375x667仿真实际自测证据已查看。初审1 Important：新建/接管请求未结束便返回并进入别的整页，迟到回执无条件close角色页会把地图重新显示，覆盖当前页面。
+Task 4: minor (deferred): 既有Vite quality分块709kB体积提示；与此次窄屏改动无关，不做拆包扩 scope。
+Task 4: fix round 1/5 starting (1 open — 异步回执关闭已离开的角色页影响当前整页；base 2cf211f0).
+- 核实87c1a834..2cf211f0的src树完全相同，后者仅记录验证报告，初审包Head与实际验证代码一致。
+- 初审截图常规路径通过，Important只涉及新返回路径导致的迟到回执显隐竞争，交回原实现者先RED再最小守卫修复；不改全局页面生命周期或取消成功业务结果。
+Task 4: fix round 1/5 (1 addressed, 0 open — 迟到回执仅在角色页仍打开时关闭，保留业务结果与当前页面；commits 2cf211f0..41f5a968). 新增问题0。
+Task 4: complete (commits 7a96994b..41f5a968, 1 existing build-warning minor). 实现87c1a834、修复1a3fec29，报告2cf211f0/41f5a968仅资料；已核实两个报告提交均未改变各自src树。最新顺序前端全量64通过/2Windows跳过、typecheck/build通过，375x667 Chrome触屏实际自测与截图已查看；Android真机、多会话和用户联合验收未做。
+- 用户要求的T4.2-T4.4代码任务均已完成并评审；下一步本次续接范围最终只读核对，T4.5留最后讨论，不启动长期服务。
