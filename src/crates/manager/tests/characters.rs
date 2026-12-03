@@ -5,7 +5,7 @@ mod common;
 use common::{Manager, SECRET};
 use serde_json::{json, Value};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const ADMIN: &str = "admin";
 const ADMIN_PASS: &str = "admin-pass-123";
@@ -242,6 +242,28 @@ fn names(listed: &Value) -> Vec<String> {
         .collect()
 }
 
+fn binding_path(manager: &Manager) -> PathBuf {
+    manager
+        .dir
+        .join("home/towns")
+        .join(TOWN)
+        .join("characters.json")
+}
+
+fn bindings(manager: &Manager) -> Value {
+    let file: Value =
+        serde_json::from_str(&fs::read_to_string(binding_path(manager)).unwrap()).unwrap();
+    file["characters"].clone()
+}
+
+/// 直接把绑定改成指定的居民编号，模拟角色死亡或从世界里消失。
+fn set_bound_resident(manager: &Manager, resident: &str) {
+    let mut file: Value =
+        serde_json::from_str(&fs::read_to_string(binding_path(manager)).unwrap()).unwrap();
+    file["characters"][0]["resident_id"] = json!(resident);
+    fs::write(binding_path(manager), file.to_string()).unwrap();
+}
+
 #[test]
 fn players_create_one_character_from_the_library() {
     let manager = admin_manager("characters-flow");
@@ -397,6 +419,73 @@ fn characters_need_a_running_world() {
     let (status, body) = characters(&manager, &player);
     assert_eq!(status, 200, "{body}");
     close_world(&manager, &admin);
+}
+
+/// 每人一个新建角色：活着时不能再建；角色死亡或不在世界里时自动释放，可以重新选。
+#[test]
+fn a_dead_or_missing_resident_releases_the_binding_and_allows_a_new_character() {
+    let manager = admin_manager("characters-dead");
+    write_templates(&manager);
+    let (admin, _) = admin_login(&manager);
+    let code = invite_code(&manager, &admin);
+    let (player, _) = member(&manager, &admin, &code, "xiaomei");
+    open_world(&manager, &admin);
+
+    let (status, body) = create_character(
+        &manager,
+        &player,
+        json!({ "template_id": "tpl_alpha", "template_version": 1 }),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["binding"]["resident_id"], "resident-1", "{body}");
+
+    // 已有角色还活着：再建被拒，文件里仍只有一条绑定。
+    let (status, body) = create_character(
+        &manager,
+        &player,
+        json!({ "template_id": "tpl_beta", "template_version": 1 }),
+    );
+    assert_eq!(status, 409, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("已经有角色"),
+        "{body}"
+    );
+    let entries = bindings(&manager);
+    assert_eq!(entries.as_array().unwrap().len(), 1, "{entries}");
+
+    // 角色死亡（假世界按 dead- 前缀回报）：GET 释放绑定并给出当前可选角色。
+    set_bound_resident(&manager, "dead-7");
+    let (status, body) = characters(&manager, &player);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["binding"], Value::Null, "{body}");
+    assert!(names(&body).contains(&"Beta".to_owned()), "{body}");
+    assert_eq!(bindings(&manager), json!([]));
+
+    // 死亡后可以重新新建，绑定指向新的居民。
+    let (status, body) = create_character(
+        &manager,
+        &player,
+        json!({ "template_id": "tpl_beta", "template_version": 1 }),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["binding"]["resident_id"], "resident-2", "{body}");
+
+    // 居民不在世界里（exists: false）同样释放，随后可以再建。
+    set_bound_resident(&manager, "gone-9");
+    let (status, body) = characters(&manager, &player);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["binding"], Value::Null, "{body}");
+    assert_eq!(bindings(&manager), json!([]));
+    let (status, body) = create_character(
+        &manager,
+        &player,
+        json!({ "template_id": "tpl_gamma", "template_version": 1 }),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["binding"]["resident_id"], "resident-3", "{body}");
 }
 
 #[test]

@@ -168,18 +168,21 @@ fn answer(request: &Value, world: &Arc<Mutex<FakeWorld>>) -> Option<Value> {
         }
         "get_resident_status" => {
             let resident_id = request["resident_id"].as_str().unwrap_or_default();
-            let exists = world
-                .lock()
-                .unwrap()
-                .residents
-                .iter()
-                .any(|resident| resident["id"] == resident_id);
+            // 测试约定：dead- 开头的是已经死亡的居民；其余以内存人口为准。
+            let dead = resident_id.starts_with("dead-");
+            let exists = dead
+                || world
+                    .lock()
+                    .unwrap()
+                    .residents
+                    .iter()
+                    .any(|resident| resident["id"] == resident_id);
             Some(json!({
                 "type": "resident_status",
                 "request_id": request["request_id"],
                 "resident_id": resident_id,
                 "exists": exists,
-                "alive": exists,
+                "alive": exists && !dead,
             }))
         }
         _ => None,

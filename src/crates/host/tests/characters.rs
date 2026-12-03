@@ -222,3 +222,66 @@ fn leaving_hands_the_character_back_to_ai_and_it_can_be_taken_again() {
     assert_eq!(missing["alive"], false, "{missing}");
     town.shutdown();
 }
+
+/// 死亡的居民仍在世界里（尸体留在人口中），状态只回报 exists: true、alive: false。
+#[test]
+fn dead_resident_status_keeps_the_corpse_and_reports_not_alive() {
+    let mut town = multiplayer_town();
+    let mut ws = town.start();
+    let tpl = template(&mut ws, "tpl_b");
+    let world = world_id(&mut ws);
+    let created = create(&mut ws, &tpl, &world, None, "player-dead");
+    assert_eq!(created["ok"], true, "{created}");
+    let resident = created["resident_id"].as_str().unwrap().to_string();
+
+    // 存档里把这位居民改成死亡（set_resident_body 明确拒绝 health 0）。
+    town.shutdown();
+    drop(ws);
+    let mut save = read_json(&town.save());
+    let needs = &mut save["world"]["actors"][&resident]["needs"];
+    needs["health"]["value"] = json!(0.0);
+    needs["body"]["dead"] = json!(true);
+    std::fs::write(town.save(), serde_json::to_vec(&save).unwrap()).unwrap();
+
+    let mut ws = town.start();
+    let status = reply(
+        &mut ws,
+        json!({"type":"get_resident_status","request_id":"status-dead","resident_id":resident}),
+        "resident_status",
+    );
+    assert_eq!(status["exists"], true, "{status}");
+    assert_eq!(status["alive"], false, "{status}");
+    let population =
+        reply(&mut ws, json!({"type":"get_population"}), "population")["population"].clone();
+    assert!(
+        population["residents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["id"] == resident.as_str()),
+        "尸体不应被移除：{population}"
+    );
+    town.shutdown();
+}
+
+/// 只配玩家 token 密钥、没有内部会话口令时，匿名连接不能被当成管理服务的受信连接。
+#[test]
+fn anonymous_connection_cannot_create_a_character_without_an_internal_session() {
+    let mut town = Town::new();
+    town.args = map_args(MAP_2D);
+    town.args.extend(["--player-token-key".into(), KEY.into()]);
+    let mut ws = town.start();
+    let tpl = template(&mut ws, "tpl_b");
+    let world = world_id(&mut ws);
+
+    let denied = create(&mut ws, &tpl, &world, None, "anonymous");
+    assert_eq!(denied["ok"], false, "{denied}");
+    assert!(
+        denied["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("只有管理服务可以新建角色"),
+        "{denied}"
+    );
+    town.shutdown();
+}

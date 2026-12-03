@@ -106,7 +106,6 @@ impl Characters {
     }
 
     /// 释放绑定；没有这位玩家的条目时不重写文件。
-    #[allow(dead_code)] // 死亡释放（T3.4）接入前先留下接口
     pub(crate) fn release(&self, id: &str, user: &str) -> Result<(), ApiError> {
         let dir = self.town_dir(id)?;
         let _guard = self.lock();
@@ -173,6 +172,24 @@ fn town_ids(towns: &Path) -> Result<Vec<String>, ApiError> {
     Ok(ids)
 }
 
+/// 向世界询问居民是否还在、是否活着。连接或超时是接口错误，不能当成死亡释放绑定。
+fn resident_status(endpoint: &str, resident_id: &str) -> Result<(bool, bool), ApiError> {
+    let request_id = crate::token();
+    let reply = crate::ws::query(
+        endpoint,
+        Some(&json!({
+            "type": "get_resident_status",
+            "request_id": request_id,
+            "resident_id": resident_id,
+        })),
+        |message| {
+            message["type"] == "resident_status" && message["request_id"] == request_id.as_str()
+        },
+    )
+    .map_err(|e| ApiError::new(502, e.message))?;
+    Ok((reply["exists"] == true, reply["alive"] == true))
+}
+
 /// GET /api/towns/<id>/characters：这位玩家的绑定与还能选的角色。
 pub(crate) fn list(app: &App, id: &str, user: &User) -> Result<Value, ApiError> {
     if !app.members.can_view(id, user)? {
@@ -213,7 +230,18 @@ pub(crate) fn list(app: &App, id: &str, user: &User) -> Result<Value, ApiError> 
             })
         })
         .collect();
-    let binding = app.characters.mine(id, &user.id)?;
+    let binding = match app.characters.mine(id, &user.id)? {
+        Some(entry) => {
+            let (exists, alive) = resident_status(&endpoint, &entry.resident_id)?;
+            if exists && alive {
+                Some(entry)
+            } else {
+                app.characters.release(id, &user.id)?;
+                None
+            }
+        }
+        None => None,
+    };
     Ok(json!({ "binding": binding, "templates": templates }))
 }
 
@@ -242,11 +270,16 @@ pub(crate) fn create(app: &App, id: &str, user: &User, body: &Value) -> Result<V
         .filter(|name| !name.is_empty())
         .map(str::to_owned);
 
-    if app.characters.mine(id, &user.id)?.is_some() {
-        return Err(ApiError::new(
-            409,
-            "你已经有角色了；等到角色死亡或先附身其他居民再新建",
-        ));
+    if let Some(entry) = app.characters.mine(id, &user.id)? {
+        let (exists, alive) = resident_status(&endpoint, &entry.resident_id)?;
+        if exists && alive {
+            return Err(ApiError::new(
+                409,
+                "你已经有角色了；等到角色死亡或先附身其他居民再新建",
+            ));
+        }
+        // 角色已死或不在世界里：释放旧绑定，允许重新从角色库选择。
+        app.characters.release(id, &user.id)?;
     }
     let (template, _) = app.library.get(template_id)?;
     if template.archived {
