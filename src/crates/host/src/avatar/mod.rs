@@ -105,6 +105,12 @@ impl Controls {
     pub(crate) fn actor_of(&self, connection: u64) -> Option<&str> {
         self.map.get(&connection).map(|c| c.actor.as_str())
     }
+    /// 角色操作要求本连接此刻持有在线租约。
+    pub(crate) fn online_actor_of(&self, connection: u64) -> Option<&str> {
+        self.get(connection)
+            .filter(|c| c.lease.held_by(connection))
+            .map(|c| c.actor.as_str())
+    }
     pub(super) fn get_mut(&mut self, connection: u64) -> Option<&mut Control> {
         self.map.get_mut(&connection)
     }

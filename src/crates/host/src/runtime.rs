@@ -291,7 +291,7 @@ impl Runtime {
         {
             let actor = self
                 .avatar_control
-                .actor_of(connection)
+                .online_actor_of(connection)
                 .and_then(|id| self.world.actor(id));
             if actor.is_some_and(|a| {
                 a.present()

@@ -225,9 +225,29 @@ fn managed_content_keeps_public_reads_and_posts_bound_to_a_controlled_actor() {
     let mut book = other.clone();
     book.as_object_mut().unwrap().remove("board");
     assert_eq!(content(&mut member, book)["ok"], false);
-    let posted = content(&mut member, other);
+    let posted = content(&mut member, other.clone());
     assert_eq!(posted["ok"], true, "{posted}");
     assert_eq!(posted["preview"]["content"]["author"], actor["name"]);
+
+    // 保持同一 WebSocket 打开，不再发角色心跳。收到服务端确认租约离线后再写入。
+    let deadline = Instant::now() + Duration::from_secs(25);
+    loop {
+        until(&mut member, |msg| msg["type"] == "roster");
+        let view = state(&mut member);
+        if view["controlled"] == false {
+            assert_eq!(view["occupied"], true, "角色仍在恢复窗口中");
+            break;
+        }
+        assert!(Instant::now() < deadline, "角色心跳应已超时");
+    }
+    let saved = read_json(&town.save())["world"]["contents"].clone();
+    other["id"] = json!("user:offline");
+    assert_eq!(
+        content(&mut member, other)["ok"],
+        false,
+        "离线租约不能贴公告"
+    );
+    assert_eq!(read_json(&town.save())["world"]["contents"], saved);
 }
 
 #[test]
