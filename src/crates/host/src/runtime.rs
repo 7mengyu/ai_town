@@ -529,7 +529,7 @@ impl Runtime {
             GetResidentStatus {
                 request_id,
                 resident_id,
-            } => self.resident_status(request_id, resident_id),
+            } => self.resident_status(trusted, request_id, resident_id),
             GetChatHistory {
                 resident,
                 request_id,

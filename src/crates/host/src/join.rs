@@ -3,7 +3,7 @@
 //! 身份、姓名、住宅、入口的规则在内核 `check_admission`，这里只追加模板、模型、暂停这些 host 层问题。
 use crate::{
     network::Clients,
-    runtime::{Outcome, Runtime},
+    runtime::{error_msg, Outcome, Runtime},
     transaction::{Abort, Aborted},
 };
 use host::{
@@ -304,7 +304,16 @@ impl Runtime {
     }
 
     /// 一位居民是否还在世界里、是否活着；管理服务释放绑定前用它确认。
-    pub(crate) fn resident_status(&self, request_id: String, resident_id: String) -> Outcome {
+    /// 多人联机里只给受信的管理服务连接，玩家连接不能查询任意居民。
+    pub(crate) fn resident_status(
+        &self,
+        trusted: bool,
+        request_id: String,
+        resident_id: String,
+    ) -> Outcome {
+        if self.multiplayer && !trusted {
+            return Outcome::reply(error_msg("只有管理服务可以查询角色状态".into()));
+        }
         let actor = self.world.actor(&resident_id);
         let exists = actor.is_some();
         let alive = actor.is_some_and(|a| !a.needs.body.dead);

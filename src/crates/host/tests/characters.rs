@@ -264,6 +264,113 @@ fn dead_resident_status_keeps_the_corpse_and_reports_not_alive() {
     town.shutdown();
 }
 
+/// 同一玩家开两个页面：一个页面附身成功后，另一个页面不能再附身别的居民；
+/// 原来那个页面继续控制，别的玩家也不受影响。
+#[test]
+fn a_player_cannot_control_two_residents_from_two_pages() {
+    let mut town = multiplayer_town();
+    let mut ws = town.start();
+    let first_tpl = template(&mut ws, "tpl_b");
+    let second_tpl = template(&mut ws, "tpl_c");
+    let world = world_id(&mut ws);
+    let first = create(&mut ws, &first_tpl, &world, None, "player-pages")["resident_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let second = create(&mut ws, &second_tpl, &world, None, "player-pages")["resident_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let mut page = connect_player(&ws, KEY, "player-pages");
+    let base = state(&mut page);
+    let held = command(
+        &mut page,
+        &base,
+        1,
+        json!({"kind":"possess","resident":first}),
+    );
+    assert_eq!(held["ok"], true, "{held}");
+    let held = held["state"].clone();
+
+    // 同一玩家身份的第二个页面想控制另一位居民：拒绝，并说明已在别处控制。
+    let mut other_page = connect_player(&ws, KEY, "player-pages");
+    let other_base = state(&mut other_page);
+    let denied = command(
+        &mut other_page,
+        &other_base,
+        1,
+        json!({"kind":"possess","resident":second}),
+    );
+    assert_eq!(denied["ok"], false, "{denied}");
+    assert_eq!(denied["code"], "occupied", "{denied}");
+    assert!(
+        denied["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("另一个页面"),
+        "{denied}"
+    );
+
+    // 第一个页面仍在控制第一位居民。
+    let heartbeat = command(&mut page, &held, 2, json!({"kind":"heartbeat"}));
+    assert_eq!(heartbeat["ok"], true, "{heartbeat}");
+
+    // 换个玩家身份就能控制第二位居民，说明拒绝没有把目标锁死。
+    let mut other_player = connect_player(&ws, KEY, "player-other");
+    let other_player_base = state(&mut other_player);
+    let taken = command(
+        &mut other_player,
+        &other_player_base,
+        1,
+        json!({"kind":"possess","resident":second}),
+    );
+    assert_eq!(taken["ok"], true, "{taken}");
+    town.shutdown();
+}
+
+/// 角色状态查询只给管理服务的受信连接：玩家连接只拿到带请求编号的错误。
+#[test]
+fn player_connections_cannot_query_resident_status() {
+    let mut town = multiplayer_town();
+    let mut ws = town.start();
+    let tpl = template(&mut ws, "tpl_b");
+    let world = world_id(&mut ws);
+    let resident = create(&mut ws, &tpl, &world, None, "player-status")["resident_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // 受信连接照常查到。
+    let status = reply(
+        &mut ws,
+        json!({"type":"get_resident_status","request_id":"status-trusted","resident_id":resident}),
+        "resident_status",
+    );
+    assert_eq!(status["request_id"], "status-trusted", "{status}");
+    assert_eq!(status["exists"], true, "{status}");
+
+    // 玩家连接被拒，回执带请求编号，也不泄露角色状态。
+    let mut player = connect_player(&ws, KEY, "player-status");
+    send(
+        &mut player,
+        json!({"type":"get_resident_status","request_id":"status-player","resident_id":resident}),
+    );
+    let received = received_until(&mut player, |m| {
+        m["type"] == "error" && m["request_id"] == "status-player"
+    });
+    let denied = received.last().expect("应收到错误回执");
+    assert_eq!(
+        denied["message"], "只有管理服务可以查询角色状态",
+        "{denied}"
+    );
+    assert!(
+        received.iter().all(|m| m["type"] != "resident_status"),
+        "玩家不应收到角色状态：{received:?}"
+    );
+    town.shutdown();
+}
+
 /// 只配玩家 token 密钥、没有内部会话口令时，匿名连接不能被当成管理服务的受信连接。
 #[test]
 fn anonymous_connection_cannot_create_a_character_without_an_internal_session() {

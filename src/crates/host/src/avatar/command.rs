@@ -397,6 +397,18 @@ impl Runtime {
             .get(&connection)
             .cloned()
             .unwrap_or_else(|| format!("c{connection}"));
+        // 一个玩家身份同时只能控制一位居民：另一个页面（包括断线恢复窗口里的）已经
+        // 控制着同一玩家的角色时不再放行；不自动交还那一页，由玩家自己决定。
+        for control in self.avatar_control.map.values() {
+            if control.lease.connection == connection || control.actor == resident {
+                continue;
+            }
+            if self.world.controller_of(&control.actor) == Some(owner.as_str()) {
+                return Err(AvatarFailure::Occupied(
+                    "你已在另一个页面控制着一位角色，请先交还或等待重连窗口结束",
+                ));
+            }
+        }
         self.world.possess_by(resident, &owner)?;
         self.driver
             .runtime
