@@ -44,6 +44,16 @@ impl Manager {
         Self::start_env_host(name, extra, env, None)
     }
 
+    /// 和 start_env 一样，另外带命令行开关（如 --mock-llm）
+    pub fn start_env_flags(
+        name: &str,
+        extra: serde_json::Value,
+        env: &[(&str, &str)],
+        flags: &[&str],
+    ) -> Self {
+        Self::start_full(name, extra, env, None, flags)
+    }
+
     /// 和 start_env 一样，另外指定世界进程；不指定时用一个不存在的路径，开镇会失败
     pub fn start_env_host(
         name: &str,
@@ -51,9 +61,19 @@ impl Manager {
         env: &[(&str, &str)],
         host: Option<&Path>,
     ) -> Self {
+        Self::start_full(name, extra, env, host, &[])
+    }
+
+    fn start_full(
+        name: &str,
+        extra: serde_json::Value,
+        env: &[(&str, &str)],
+        host: Option<&Path>,
+        flags: &[&str],
+    ) -> Self {
         let dir = std::env::temp_dir().join(format!("town-manager-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        Self::start_at_dir(name, dir, true, extra, env, host)
+        Self::start_at_dir(name, dir, true, extra, env, host, flags)
     }
 
     /// 用现成目录启动（重启类测试用），目录由调用方清理
@@ -63,7 +83,7 @@ impl Manager {
         extra: serde_json::Value,
         env: &[(&str, &str)],
     ) -> Self {
-        Self::start_at_dir(name, dir.to_path_buf(), false, extra, env, None)
+        Self::start_at_dir(name, dir.to_path_buf(), false, extra, env, None, &[])
     }
 
     fn start_at_dir(
@@ -73,6 +93,7 @@ impl Manager {
         extra: serde_json::Value,
         env: &[(&str, &str)],
         host: Option<&Path>,
+        flags: &[&str],
     ) -> Self {
         let _ = name;
         let (app, web) = (dir.join("app"), dir.join("web"));
@@ -120,6 +141,7 @@ impl Manager {
             .arg(host)
             .args(["--port", "0", "--session-secret", SECRET, "--ready-file"])
             .arg(&ready)
+            .args(flags)
             .envs(env.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::null())

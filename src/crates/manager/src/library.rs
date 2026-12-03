@@ -3,11 +3,15 @@
 use crate::error::ApiError;
 use crate::http::{Request, Response};
 use crate::App;
-use host::library::{render_persona, Library};
+use host::application::Application;
+use host::library::{mock_generated, render_persona, tidy_generated, Library};
 use protocol::{ResidentTemplate, TemplateFields};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
+
+/// 一句话描述的字数上限，与小镇内建镇时「想改什么」一致。
+const BRIEF_MAX_CHARS: usize = 300;
 
 pub(crate) struct LibraryStore {
     /// 随应用发布的内置模板目录（只读）
@@ -82,6 +86,40 @@ impl LibraryStore {
         let mut library = self.load()?;
         Ok(library.archive(template_id, expected_version, archived)?)
     }
+
+    /// 一句话描述生成一份村民字段，只填表不保存；mock 时用固定回复，不连模型。
+    pub(crate) fn generate(
+        &self,
+        app: &Application,
+        mock: bool,
+        brief: &str,
+    ) -> Result<TemplateFields, ApiError> {
+        let brief = brief.trim();
+        if brief.is_empty() || brief.chars().count() > BRIEF_MAX_CHARS {
+            return Err(ApiError::bad(format!("描述须为 1–{BRIEF_MAX_CHARS} 字")));
+        }
+        let taken_names: Vec<String> = self
+            .list()?
+            .into_iter()
+            .map(|template| template.fields.name.trim().to_owned())
+            .collect();
+        if mock {
+            return mock_generated(brief, &taken_names).map_err(ApiError::from);
+        }
+        // 服务器统一一套模型密钥，沿用建镇时的服务商与凭据
+        let (target, _provider) = crate::creation::active_model(app)?;
+        let prompt = agent::completion::template_prompt(brief, &taken_names, &[]);
+        let text = host::llm::chat_completion(&target, &prompt)
+            .map_err(|e| ApiError::bad(format!("模型请求失败：{e}")))?;
+        generated_fields(&text)
+    }
+}
+
+/// 模型回复 → 可保存的模板字段：解析失败、字段不合规都给出明确的中文原因。
+fn generated_fields(text: &str) -> Result<TemplateFields, ApiError> {
+    let fields = agent::completion::parse_template(text)
+        .map_err(|e| ApiError::bad(format!("模型回复无法理解：{e}")))?;
+    tidy_generated(fields).map_err(|e| ApiError::bad(format!("生成的角色不合规：{e}")))
 }
 
 fn not_found() -> ApiError {
@@ -103,6 +141,17 @@ pub(crate) fn admin_api(app: &App, req: &Request, rest: &str) -> Result<Response
                 200,
                 &json!({ "template": template, "persona": persona }),
             ))
+        }
+        // 只填表不保存；保存仍走下面的 POST /library
+        ("POST", "/generate") => {
+            let body = crate::routes::body(req)?;
+            let brief = body
+                .get("brief")
+                .and_then(Value::as_str)
+                .ok_or_else(|| ApiError::bad("请填写角色描述"))?;
+            let config = crate::creation::load_app(&app.config)?;
+            let fields = app.library.generate(&config, app.options.mock_llm, brief)?;
+            Ok(Response::json(200, &json!({ "fields": fields })))
         }
         ("POST", "") => {
             let body = crate::routes::body(req)?;
@@ -161,4 +210,23 @@ fn one_id(path: &str) -> Result<&str, ApiError> {
         return Err(not_found());
     }
     Ok(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::generated_fields;
+
+    #[test]
+    fn plain_text_without_json_is_an_error() {
+        let error = generated_fields("好的，我给你编一个爱种花的邮差。").unwrap_err();
+        assert_eq!(error.status, 400);
+        assert!(!error.message.is_empty());
+    }
+
+    #[test]
+    fn json_without_a_name_is_an_error() {
+        let error = generated_fields("{\"intro\":\"没有名字\"}").unwrap_err();
+        assert_eq!(error.status, 400);
+        assert!(!error.message.is_empty());
+    }
 }

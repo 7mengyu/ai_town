@@ -17,6 +17,11 @@ fn admin_manager(name: &str) -> Manager {
     Manager::start_env(name, json!({}), &ADMIN_ENV)
 }
 
+/// 固定回复模式：生成角色不连模型，走 host::library::mock_generated
+fn mock_admin_manager(name: &str) -> Manager {
+    Manager::start_env_flags(name, json!({}), &ADMIN_ENV, &["--mock-llm"])
+}
+
 /// 发一个 JSON 接口请求，返回状态码与响应体；cookie 是登录拿到的 town_user 令牌
 fn call(
     manager: &Manager,
@@ -319,21 +324,85 @@ fn archive_keeps_template_listed_and_can_restore() {
 }
 
 #[test]
+fn generates_fields_with_mock_and_saves_them() {
+    let manager = mock_admin_manager("library-generate");
+    let admin = admin_login(&manager);
+
+    let (status, body) = call(
+        &manager,
+        "POST",
+        "/api/admin/library/generate",
+        &json!({ "brief": "一个爱种花、说话慢吞吞的邮差" }),
+        Some(&admin),
+    );
+    assert_eq!(status, 200, "{body}");
+    let fields = &body["fields"];
+    let name = fields["name"].as_str().unwrap_or_default();
+    assert!(!name.is_empty(), "{fields}");
+    assert!(
+        fields["intro"].as_str().is_some_and(|i| !i.is_empty()),
+        "{fields}"
+    );
+
+    // 生成只填表，不保存
+    assert!(listed(&manager, &admin).is_empty());
+
+    // 管理员微调后走原来的保存接口
+    let (status, body) = call(
+        &manager,
+        "POST",
+        "/api/admin/library",
+        &json!({ "fields": fields }),
+        Some(&admin),
+    );
+    assert_eq!(status, 200, "{body}");
+    let template_id = body["template"]["template_id"].as_str().unwrap().to_owned();
+    assert_eq!(body["template"]["fields"]["name"], name);
+    assert!(listed(&manager, &admin)
+        .iter()
+        .any(|t| t["template_id"] == template_id.as_str()));
+}
+
+#[test]
+fn rejects_empty_or_too_long_briefs_without_saving() {
+    let manager = mock_admin_manager("library-generate-limit");
+    let admin = admin_login(&manager);
+
+    for brief in [String::new(), "   ".into(), "长".repeat(301)] {
+        let (status, body) = call(
+            &manager,
+            "POST",
+            "/api/admin/library/generate",
+            &json!({ "brief": brief }),
+            Some(&admin),
+        );
+        assert_eq!(status, 400, "描述「{brief}」应被拒绝：{body}");
+        assert!(body["error"].as_str().is_some_and(|e| !e.is_empty()));
+    }
+
+    assert!(listed(&manager, &admin).is_empty());
+}
+
+#[test]
 fn only_admins_reach_the_library() {
     let manager = admin_manager("library-perm");
     let admin = admin_login(&manager);
     let code = new_code(&manager, &admin);
     let player = register_player(&manager, &code, "libraryplayer", "player-pass-1");
 
-    for (method, path) in [
-        ("GET", "/api/admin/library"),
-        ("POST", "/api/admin/library"),
+    for (method, path, body) in [
+        ("GET", "/api/admin/library", json!({})),
+        (
+            "POST",
+            "/api/admin/library",
+            json!({ "fields": fields("玩家建的") }),
+        ),
+        (
+            "POST",
+            "/api/admin/library/generate",
+            json!({ "brief": "玩家要生成的角色" }),
+        ),
     ] {
-        let body = if method == "POST" {
-            json!({ "fields": fields("玩家建的") })
-        } else {
-            json!({})
-        };
         let (status, _) = call(&manager, method, path, &body, Some(&player));
         assert_eq!(status, 403, "普通玩家 {method} {path}");
         let (status, _) = call(&manager, method, path, &body, None);

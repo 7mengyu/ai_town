@@ -35,7 +35,7 @@ pub(crate) fn load_app(config: &Path) -> Result<Application, ApiError> {
 }
 
 /// 设定中心选的小镇工具模型，连同服务商的显示名。
-fn active_model(app: &Application) -> Result<(host::llm::LlmTarget, String), ApiError> {
+pub(crate) fn active_model(app: &Application) -> Result<(host::llm::LlmTarget, String), ApiError> {
     let providers = host::config::load_providers(&app.providers_path)?;
     let active = providers
         .active
