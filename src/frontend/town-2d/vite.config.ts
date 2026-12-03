@@ -26,7 +26,7 @@ export default defineConfig({
   preview: { port: 5174, host: '127.0.0.1', strictPort: true, proxy },
   build: {
     rollupOptions: {
-      input: { index: 'index.html', game: 'game.html' },
+      input: { index: 'index.html', game: 'game.html', login: 'login.html' },
     },
   },
 })

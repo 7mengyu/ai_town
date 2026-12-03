@@ -16,6 +16,8 @@ pub struct Request {
     /// 头名一律小写。
     pub headers: HashMap<String, String>,
     pub body: Vec<u8>,
+    /// TCP 对端地址，或受信代理传的 X-Real-IP
+    pub peer_addr: String,
 }
 
 impl Request {
@@ -148,6 +150,7 @@ pub fn read_request(stream: &mut TcpStream) -> io::Result<Option<Request>> {
         query,
         headers,
         body,
+        peer_addr: String::new(),
     }))
 }
 
@@ -222,6 +225,7 @@ fn reason(status: u16) -> &'static str {
         409 => "Conflict",
         413 => "Payload Too Large",
         416 => "Range Not Satisfiable",
+        429 => "Too Many Requests",
         501 => "Not Implemented",
         502 => "Bad Gateway",
         503 => "Service Unavailable",

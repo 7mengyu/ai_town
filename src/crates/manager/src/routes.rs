@@ -60,6 +60,21 @@ fn dispatch(app: &App, req: &Request) -> Result<Response, ApiError> {
         let bytes = fs::read(app.storage.app.join("data/props/core/definitions.json"))?;
         return Ok(file_response(bytes, "application/json", "no-cache"));
     }
+    // HTML 登录拦截：未登录访问首页/游戏页重定向到登录页
+    if matches!(path, "" | "/index.html" | "/game.html") {
+        if app.auth.current(req).is_err() {
+            let next = if path.is_empty() {
+                String::new()
+            } else {
+                format!("?next={}", path.replace('/', "%2F"))
+            };
+            return Ok(Response::redirect(&format!("/login.html{next}"), None));
+        }
+    }
+    // 已登录访问登录页回到首页
+    if path == "/login.html" && app.auth.current(req).is_ok() {
+        return Ok(Response::redirect("/", None));
+    }
     static_file(app, req, path)
 }
 
@@ -395,6 +410,7 @@ fn static_file(app: &App, req: &Request, path: &str) -> Result<Response, ApiErro
     let name = match path {
         "" | "/index.html" => "index.html",
         "/game.html" => "game.html",
+        "/login.html" => "login.html",
         other => other
             .strip_prefix("/assets/")
             .filter(|f| {

@@ -125,6 +125,8 @@ impl Manager {
         let server = format!("llama-server{}", std::env::consts::EXE_SUFFIX);
         fs::write(app.join("builtin-model").join(server), "").unwrap();
         fs::write(web.join("index.html"), "<!doctype html>town").unwrap();
+        fs::write(web.join("game.html"), "<!doctype html>game").unwrap();
+        fs::write(web.join("login.html"), "<!doctype html>login").unwrap();
         fs::write(web.join("assets/app.js"), "void 0").unwrap();
         let ready = dir.join("ready.json");
         // 复用目录的重启测试：先删掉上一个进程留下的就绪文件，别把旧端口当成新的

@@ -37,6 +37,12 @@ interface MemberList {
   members: { user: string; joined_at: number }[]
 }
 
+interface LockEntry {
+  ip: string
+  failures: number
+  locked_until: number
+}
+
 export function createAdminConsole() {
   const dialog = el('dialog', '', 'admin-console')
   dialog.setAttribute('aria-labelledby', 'admin-console-title')
@@ -52,7 +58,8 @@ export function createAdminConsole() {
   const codesSection = el('section', '', 'admin-section')
   const worldsSection = el('section', '', 'admin-section')
   const librarySection = el('section', '', 'admin-section')
-  body.append(usersSection, codesSection, worldsSection, librarySection, status)
+  const locksSection = el('section', '', 'admin-section')
+  body.append(usersSection, codesSection, worldsSection, librarySection, locksSection, status)
   dialog.append(head, body)
   document.body.append(dialog)
 
@@ -62,6 +69,7 @@ export function createAdminConsole() {
   let towns: TownEntry[] = []
   let templates: ResidentTemplate[] = []
   let details = new Map<string, MemberList | null>()
+  let locks: LockEntry[] = []
 
   function setStatus(text: string, bad = false) {
     status.textContent = text
@@ -69,16 +77,18 @@ export function createAdminConsole() {
   }
 
   async function load() {
-    const [userList, codeList, townList, libraryList] = await Promise.all([
+    const [userList, codeList, townList, libraryList, lockList] = await Promise.all([
       request<{ users: UserEntry[] }>('/api/admin/users'),
       request<{ codes: CodeEntry[] }>('/api/admin/codes'),
       request<{ towns: TownEntry[] }>('/api/towns'),
       request<{ templates: ResidentTemplate[] }>('/api/admin/library'),
+      request<{ locks: LockEntry[] }>('/api/admin/locks'),
     ])
     users = userList.users
     codes = codeList.codes
     towns = townList.towns
     templates = libraryList.templates
+    locks = lockList.locks
     const members = await Promise.all(
       towns.map((town) =>
         request<MemberList>(`/api/towns/${encodeURIComponent(town.id)}/members`).catch(() => null)
@@ -109,6 +119,7 @@ export function createAdminConsole() {
     renderCodes()
     renderWorlds()
     renderLibrary()
+    renderLocks()
   }
 
   function renderUsers() {
@@ -437,6 +448,47 @@ export function createAdminConsole() {
         'admin-hint'
       ),
       button('新建角色', () => openLibraryEditor(), 'primary'),
+      list
+    )
+  }
+
+  function formatLockTime(timestamp: number): string {
+    if (!timestamp) return '-'
+    const date = new Date(timestamp * 1000)
+    return date.toLocaleString('zh-CN')
+  }
+
+  function renderLocks() {
+    const list = el('div', '', 'admin-list')
+    if (locks.length === 0) {
+      list.append(el('p', '当前没有锁定的 IP。', 'admin-note'))
+    } else {
+      for (const lock of locks) {
+        const row = el('div', '', 'admin-row')
+        const info = el('div', '', 'admin-who')
+        info.append(
+          el('b', lock.ip),
+          el('span', `失败 ${lock.failures} 次`, 'admin-note'),
+          el('span', `锁定至 ${formatLockTime(lock.locked_until)}`, 'admin-note')
+        )
+        const actions = el('div', '', 'admin-actions')
+        const unlockBtn = button('解锁', () => {
+          void act(async () => {
+            await request('/api/admin/locks/unlock', {
+              method: 'POST',
+              body: { ip: lock.ip },
+            })
+            return `已解锁 ${lock.ip}`
+          })
+        })
+        actions.append(unlockBtn)
+        row.append(info, actions)
+        list.append(row)
+      }
+    }
+    locksSection.replaceChildren(
+      el('h2', '登录锁定'),
+      el('p', '同一 IP 连续登录失败 5 次会被锁定 99 天。管理员可在此查看并手动解锁。', 'admin-hint'),
       list
     )
   }

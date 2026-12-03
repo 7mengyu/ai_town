@@ -8,6 +8,7 @@ pub mod error;
 mod hosts;
 pub mod http;
 mod library;
+mod login_guard;
 mod members;
 mod positions;
 mod routes;
@@ -45,6 +46,8 @@ pub struct Options {
     pub max_running: usize,
     pub mock_llm: bool,
     pub stop_on_stdin_close: bool,
+    /// TOWN_TRUSTED_PROXY=1 时信任回环来源的 X-Real-IP
+    pub trusted_proxy: bool,
 }
 
 const USAGE: &str = "town-manager --root <数据目录> --app <应用数据目录> --web <前端构建目录> \
@@ -104,6 +107,7 @@ impl Options {
             max_running: number("--max-running", 1)?.max(1),
             mock_llm: flags.iter().any(|f| f == "--mock-llm"),
             stop_on_stdin_close: flags.iter().any(|f| f == "--stop-on-stdin-close"),
+            trusted_proxy: env_value("TOWN_TRUSTED_PROXY").is_some_and(|v| v == "1"),
         })
     }
 }
@@ -137,6 +141,8 @@ pub struct App {
     displaced: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
     /// 打开小镇一个接一个地办，见 opening()
     opening: Mutex<()>,
+    /// 登录失败按 IP 锁定（见 login_guard.rs）
+    pub login_guard: login_guard::LoginGuard,
 }
 
 impl App {
@@ -319,6 +325,7 @@ fn serve(options: Options, storage: Storage) -> Result<(), String> {
         options.bind,
         options.root.display()
     );
+    let login_guard = login_guard::LoginGuard::new(options.root.clone());
     let app = Arc::new(App {
         options,
         storage,
@@ -333,6 +340,7 @@ fn serve(options: Options, storage: Storage) -> Result<(), String> {
         downloads: builtin::Downloads::default(),
         displaced: Default::default(),
         opening: Mutex::new(()),
+        login_guard,
     });
     while !host::process::stopping() {
         match listener.accept() {
@@ -366,7 +374,12 @@ fn serve(options: Options, storage: Storage) -> Result<(), String> {
 fn connection(app: &App, mut stream: TcpStream) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
-    let request = match http::read_request(&mut stream) {
+    // TCP 对端地址
+    let peer = stream
+        .peer_addr()
+        .map(|a| a.ip().to_string())
+        .unwrap_or_else(|_| "unknown".into());
+    let mut request = match http::read_request(&mut stream) {
         Ok(Some(request)) => request,
         Ok(None) => return,
         Err(e) => {
@@ -378,6 +391,28 @@ fn connection(app: &App, mut stream: TcpStream) {
             );
             return;
         }
+    };
+    // 取真实 IP：默认用 TCP 对端地址；信任代理时回环来源取 X-Real-IP
+    request.peer_addr = if app.options.trusted_proxy {
+        let peer_loopback = peer
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+        if peer_loopback {
+            if let Some(real) = request.header("x-real-ip") {
+                let real = real.trim();
+                if real.parse::<std::net::IpAddr>().is_ok() {
+                    real.to_string()
+                } else {
+                    peer
+                }
+            } else {
+                peer
+            }
+        } else {
+            peer
+        }
+    } else {
+        peer
     };
     let response = routes::handle(app, &request);
     let _ = http::write_response(&mut stream, &response, request.method == "HEAD");

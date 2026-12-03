@@ -51,8 +51,10 @@ fn town_api_needs_session_and_static_files_stay_in_web_dir() {
     );
     assert_eq!(manager.request(&post, "{}").0, 403);
 
-    // 静态文件只认前端目录里的文件名
-    assert_eq!(manager.get("/", "").0, 200);
+    // 未登录时首页重定向到登录页
+    assert_eq!(manager.get("/", "").0, 302);
+    // 登录页、静态文件公开
+    assert_eq!(manager.get("/login.html", "").0, 200);
     assert_eq!(manager.get("/assets/app.js", "").0, 200);
     for path in [
         "/assets/../app/config/application.json",
@@ -65,7 +67,26 @@ fn town_api_needs_session_and_static_files_stay_in_web_dir() {
     }
 }
 
-/// 带会话 Cookie 和应用请求头的 POST，返回状态码和响应体
+/// JSON 接口请求（无会话 Cookie），返回状态码与响应体；cookie 是登录拿到的 town_user 令牌
+fn call(
+    manager: &Manager,
+    method: &str,
+    path: &str,
+    body: &serde_json::Value,
+    cookie: Option<&str>,
+) -> (u16, serde_json::Value) {
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Town-Client: 1\r\n\
+         Content-Type: application/json\r\n{}",
+        cookie
+            .map(|c| format!("Cookie: town_user={c}\r\n"))
+            .unwrap_or_default()
+    );
+    let (status, response) = manager.request(&head, &body.to_string());
+    (status, body_of(&response))
+}
+
+/// 带用户 Cookie、应用会话和应用请求头的任意请求，返回状态码与响应体
 fn post(manager: &Manager, path: &str, body: &serde_json::Value) -> (u16, serde_json::Value) {
     let text = body.to_string();
     let (status, response) = manager.request(
@@ -695,4 +716,286 @@ fn builtin_model_resumes_after_network_break_and_never_installs_a_bad_file() {
         .dir
         .join("home/builtin-model/model.gguf.part")
         .exists());
+}
+
+// ---------- T4.6 登录页与失败锁定 ----------
+
+/// T4.6: 未登录访问首页、游戏页重定向到登录页；已登录访问登录页回到首页；静态资源公开
+#[test]
+fn html_redirect_when_not_logged_in() {
+    let manager = admin_manager("html-redirect");
+
+    // 未登录：首页和游戏页重定向到登录页，带着原路径
+    for path in ["/", "/index.html", "/game.html"] {
+        let (status, response) = manager.get(path, "");
+        assert_eq!(status, 302, "{path}: {response}");
+        let location = response
+            .lines()
+            .find_map(|line| line.strip_prefix("Location: "))
+            .unwrap_or_default();
+        let encoded = path.trim_start_matches('/');
+        let expected = if encoded.is_empty() {
+            "/login.html"
+        } else {
+            &format!("/login.html?next=%2F{encoded}")
+        };
+        assert_eq!(
+            location, expected,
+            "{path}: location mismatch in {response}"
+        );
+    }
+
+    // 未登录：登录页和静态资源公开
+    assert_eq!(manager.get("/login.html", "").0, 200);
+    assert_eq!(manager.get("/assets/app.js", "").0, 200);
+
+    // 登录后首页正常返回
+    let user = admin_login(&manager);
+    let cookie = format!("Cookie: town_user={user}\r\n");
+    assert_eq!(manager.get("/", &cookie).0, 200);
+    assert_eq!(manager.get("/index.html", &cookie).0, 200);
+    assert_eq!(manager.get("/game.html", &cookie).0, 200);
+
+    // 已登录访问登录页重定向到首页
+    let (status, response) = manager.get("/login.html", &cookie);
+    assert_eq!(status, 302, "{response}");
+    let location = response
+        .lines()
+        .find_map(|line| line.strip_prefix("Location: "))
+        .unwrap_or_default();
+    assert_eq!(location, "/");
+}
+
+/// T4.6: 同一 IP 连续失败 5 次后锁定 99 天；成功登录清零；管理员可查看与解锁
+#[test]
+fn ip_lock_after_5_login_failures() {
+    let trust: [(&str, &str); 3] = [
+        ("TOWN_ADMIN_USER", ADMIN),
+        ("TOWN_ADMIN_PASSWORD", ADMIN_PASS),
+        ("TOWN_TRUSTED_PROXY", "1"),
+    ];
+    let manager = Manager::start_env("ip-lock", serde_json::json!({}), &trust);
+    let admin = admin_login(&manager);
+
+    // 辅助：带 X-Real-IP 头发登录请求
+    let login_ip = |ip: &str, password: &str| -> (u16, serde_json::Value) {
+        let body = serde_json::json!({ "nickname": ADMIN, "password": password }).to_string();
+        let head = format!(
+            "POST /api/auth/login HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+             X-Town-Client: 1\r\nContent-Type: application/json\r\n\
+             X-Real-IP: {ip}\r\n"
+        );
+        let response = manager.request(&head, &body).1;
+        let status: u16 = response[9..12].parse().unwrap();
+        let body = body_of(&response);
+        (status, body)
+    };
+
+    // 前 4 次错误口令：401，提示一致
+    for i in 1..=4 {
+        let (status, body) = login_ip("10.0.0.1", "wrong");
+        assert_eq!(status, 401, "第 {i} 次失败: {body}");
+        assert_eq!(body["error"], "昵称或口令错误", "第 {i} 次: {body}");
+    }
+
+    // 第 5 次失败后锁定
+    let (status, body) = login_ip("10.0.0.1", "wrong");
+    assert_eq!(status, 429, "第 5 次应锁定: {body}");
+    assert!(
+        body["error"].as_str().is_some_and(|e| e.contains("锁定")),
+        "{body}"
+    );
+
+    // 锁定期间正确口令也返回 429
+    let (status, body) = login_ip("10.0.0.1", ADMIN_PASS);
+    assert_eq!(status, 429, "锁定后正确口令也应被拒: {body}");
+
+    // 管理员查看锁定列表
+    let (status, list) = call(
+        &manager,
+        "GET",
+        "/api/admin/locks",
+        &serde_json::json!({}),
+        Some(&admin),
+    );
+    assert_eq!(status, 200, "{list}");
+    let locks = list["locks"].as_array().unwrap();
+    assert!(!locks.is_empty(), "应有锁定记录");
+    let lock = &locks[0];
+    assert_eq!(lock["ip"], "10.0.0.1");
+    assert_eq!(lock["failures"], 5);
+    assert!(lock["locked_until"].as_u64().is_some_and(|t| t > 0));
+
+    // 普通玩家不能查看锁定列表
+    let code = new_code(&manager, &admin);
+    let player = register_player(&manager, &code, "xiaomei_lock", "player-pass-1");
+    let (status, body) = call(
+        &manager,
+        "GET",
+        "/api/admin/locks",
+        &serde_json::json!({}),
+        Some(&player),
+    );
+    assert_eq!(status, 403, "{body}");
+
+    // 管理员解锁
+    let (status, body) = call(
+        &manager,
+        "POST",
+        "/api/admin/locks/unlock",
+        &serde_json::json!({ "ip": "10.0.0.1" }),
+        Some(&admin),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["ok"], true);
+
+    // 解锁后正确口令可以登录
+    let (status, body) = login_ip("10.0.0.1", ADMIN_PASS);
+    assert_eq!(status, 200, "解锁后应能登录: {body}");
+
+    // 空锁定列表
+    let (status, list) = call(
+        &manager,
+        "GET",
+        "/api/admin/locks",
+        &serde_json::json!({}),
+        Some(&admin),
+    );
+    assert_eq!(status, 200);
+    let locks = list["locks"].as_array().unwrap();
+    assert!(locks.is_empty(), "解锁后列表应为空");
+}
+
+/// T4.6: 成功登录清零之前失败次数（失败+成功+失败不累计）
+#[test]
+fn successful_login_resets_failure_count() {
+    let trust: [(&str, &str); 3] = [
+        ("TOWN_ADMIN_USER", ADMIN),
+        ("TOWN_ADMIN_PASSWORD", ADMIN_PASS),
+        ("TOWN_TRUSTED_PROXY", "1"),
+    ];
+    let manager = Manager::start_env("ip-reset", serde_json::json!({}), &trust);
+    let _admin = admin_login(&manager);
+
+    let login_ip = |ip: &str, password: &str| -> (u16, serde_json::Value) {
+        let body = serde_json::json!({ "nickname": ADMIN, "password": password }).to_string();
+        let head = format!(
+            "POST /api/auth/login HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+             X-Town-Client: 1\r\nContent-Type: application/json\r\n\
+             X-Real-IP: {ip}\r\n"
+        );
+        let response = manager.request(&head, &body).1;
+        let status: u16 = response[9..12].parse().unwrap();
+        (status, body_of(&response))
+    };
+
+    // 先失败 2 次
+    for _ in 0..2 {
+        let (status, _) = login_ip("10.0.0.2", "wrong");
+        assert_eq!(status, 401);
+    }
+
+    // 成功登录清零
+    let (status, _) = login_ip("10.0.0.2", ADMIN_PASS);
+    assert_eq!(status, 200);
+
+    // 再错 4 次仍不锁（计数从 0 重新开始）
+    for i in 1..=4 {
+        let (status, body) = login_ip("10.0.0.2", "wrong");
+        assert_eq!(status, 401, "清零后第 {i} 次失败: {body}");
+    }
+
+    // 第 5 次（从清零后算）才锁
+    let (status, _) = login_ip("10.0.0.2", "wrong");
+    assert_eq!(status, 429, "清零后累计 5 次应锁定");
+}
+
+/// T4.6: 锁定状态持久化到 login-locks.json，重启后仍生效
+#[test]
+fn lock_persists_across_restart() {
+    let dir =
+        std::env::temp_dir().join(format!("town-manager-lock-persist-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let trust: [(&str, &str); 3] = [
+        ("TOWN_ADMIN_USER", ADMIN),
+        ("TOWN_ADMIN_PASSWORD", ADMIN_PASS),
+        ("TOWN_TRUSTED_PROXY", "1"),
+    ];
+    let first = Manager::start_at(
+        "lock-persist",
+        Path::new(&dir),
+        serde_json::json!({}),
+        &trust,
+    );
+
+    let login_ip = |mgr: &Manager, ip: &str, password: &str| -> (u16, serde_json::Value) {
+        let body = serde_json::json!({ "nickname": ADMIN, "password": password }).to_string();
+        let head = format!(
+            "POST /api/auth/login HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+             X-Town-Client: 1\r\nContent-Type: application/json\r\n\
+             X-Real-IP: {ip}\r\n"
+        );
+        let response = mgr.request(&head, &body).1;
+        let status: u16 = response[9..12].parse().unwrap();
+        (status, body_of(&response))
+    };
+
+    // 锁定一个 IP
+    for _ in 0..5 {
+        login_ip(&first, "192.168.1.100", "wrong");
+    }
+    let (status, _) = login_ip(&first, "192.168.1.100", ADMIN_PASS);
+    assert_eq!(status, 429, "应被锁定");
+
+    // 确认文件存在
+    let lock_file = dir.join("home/login-locks.json");
+    assert!(lock_file.exists(), "锁定文件应存在");
+
+    drop(first);
+
+    // 重启：锁定仍有效
+    let second = Manager::start_at(
+        "lock-persist",
+        Path::new(&dir),
+        serde_json::json!({}),
+        &trust,
+    );
+    let (status, _) = login_ip(&second, "192.168.1.100", ADMIN_PASS);
+    assert_eq!(status, 429, "重启后锁定应仍有效");
+
+    drop(second);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// T4.6: 未设置 TOWN_TRUSTED_PROXY 时不信任 X-Real-IP，按 TCP 对端地址记录
+#[test]
+fn ignores_x_real_ip_without_trusted_proxy() {
+    let manager = admin_manager("no-proxy");
+    let _admin = admin_login(&manager);
+
+    // 发带 X-Real-IP 的登录请求：没有 TOWN_TRUSTED_PROXY 时应忽略该头
+    // 所有失败都记在 127.0.0.1 上（TCP 对端）
+    let login_ip = |ip: &str, password: &str| -> (u16, serde_json::Value) {
+        let body = serde_json::json!({ "nickname": ADMIN, "password": password }).to_string();
+        let head = format!(
+            "POST /api/auth/login HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+             X-Town-Client: 1\r\nContent-Type: application/json\r\n\
+             X-Real-IP: {ip}\r\n"
+        );
+        let response = manager.request(&head, &body).1;
+        let status: u16 = response[9..12].parse().unwrap();
+        (status, body_of(&response))
+    };
+
+    // 用不同的 X-Real-IP 失败 5 次：因为没有信任代理，都记在 127.0.0.1 上
+    // 第 5 次会锁定 127.0.0.1
+    for i in 1..=5 {
+        let ip = format!("10.0.0.{}", i);
+        let (status, _) = login_ip(&ip, "wrong");
+        if i < 5 {
+            assert_eq!(status, 401, "第 {i} 次");
+        } else {
+            assert_eq!(status, 429, "第 5 次应锁定 127.0.0.1");
+        }
+    }
 }

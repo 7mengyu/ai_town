@@ -230,7 +230,13 @@ impl Auth {
 
     /// 登录成功返回用户与会话 token；昵称或口令错、账号被禁用都给同一句提示。
     /// 账号不存在也走一遍哈希，响应时间不泄露账号是否存在。
-    pub fn login(&self, nickname: &str, password: &str) -> Result<(User, String), ApiError> {
+    /// ip 用于登录失败锁定检查与记录。
+    pub fn login(
+        &self,
+        _ip: &str,
+        nickname: &str,
+        password: &str,
+    ) -> Result<(User, String), ApiError> {
         let users = self.read_users()?;
         let Some(user) = users.iter().find(|u| u.nickname == nickname) else {
             let _ = hash_password(password, &[0u8; SALT_BYTES]);
@@ -241,6 +247,31 @@ impl Auth {
         }
         let token = self.start_session(&user.id);
         Ok((user.clone(), token))
+    }
+
+    /// 登录，带 IP 锁定检查。先查锁，再验口令，最后记录成功或失败
+    pub fn login_with_lock(
+        app: &App,
+        ip: &str,
+        nickname: &str,
+        password: &str,
+    ) -> Result<(User, String), ApiError> {
+        // 先查锁定：若已锁定直接返回 429，不执行哈希
+        app.login_guard.check(ip)?;
+        match app.auth.login(ip, nickname, password) {
+            Ok((user, token)) => {
+                app.login_guard.record_success(ip)?;
+                Ok((user, token))
+            }
+            Err(e) => {
+                if e.status == 401 {
+                    app.login_guard.record_failure(ip)?;
+                    // 再查一次：刚才的失败恰好触发锁定
+                    app.login_guard.check(ip)?;
+                }
+                Err(e)
+            }
+        }
     }
 
     /// 凭注册码注册：码一次性使用，昵称全局唯一；注册即登录
@@ -519,7 +550,8 @@ pub fn api(app: &App, req: &Request, rest: &str) -> Result<Response, ApiError> {
     };
     match (req.method.as_str(), rest) {
         ("POST", "/login") => {
-            let (user, token) = app.auth.login(&text("nickname")?, &text("password")?)?;
+            let (user, token) =
+                Auth::login_with_lock(app, &req.peer_addr, &text("nickname")?, &text("password")?)?;
             Ok(Response::json(200, &user.public()).with_cookie(session_cookie(&token)))
         }
         ("POST", "/register") => {
@@ -551,6 +583,26 @@ pub fn admin_api(app: &App, req: &Request, rest: &str) -> Result<Response, ApiEr
     }
     if rest == "/library" || rest.starts_with("/library/") {
         return crate::library::admin_api(app, req, rest);
+    }
+    // 登录锁定管理
+    if rest == "/locks" || rest.starts_with("/locks/") {
+        return match (req.method.as_str(), rest) {
+            ("GET" | "HEAD", "/locks") => {
+                let locks = app.login_guard.locks()?;
+                Ok(Response::json(200, &json!({ "locks": locks })))
+            }
+            ("POST", "/locks/unlock") => {
+                crate::routes::body(req)?;
+                let body: Value = serde_json::from_slice(&req.body)
+                    .map_err(|_| ApiError::bad("请求内容不是有效的 JSON"))?;
+                let ip = body["ip"]
+                    .as_str()
+                    .ok_or_else(|| ApiError::bad("缺少 IP"))?;
+                app.login_guard.unlock(ip)?;
+                Ok(Response::json(200, &json!({ "ok": true })))
+            }
+            _ => Err(not_found()),
+        };
     }
     let ok = || Ok(Response::json(200, &json!({ "ok": true })));
     match (req.method.as_str(), rest) {
