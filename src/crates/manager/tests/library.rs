@@ -337,7 +337,7 @@ fn only_admins_reach_the_library() {
         let (status, _) = call(&manager, method, path, &body, Some(&player));
         assert_eq!(status, 403, "普通玩家 {method} {path}");
         let (status, _) = call(&manager, method, path, &body, None);
-        assert_eq!(status, 403, "未登录 {method} {path}");
+        assert_eq!(status, 401, "未登录 {method} {path}");
     }
 
     // 玩家的请求没有建出模板
