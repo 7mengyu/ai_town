@@ -1,0 +1,455 @@
+# 多人联机小镇实施计划
+
+- 状态：待评审
+- 依据：`docs/spec/2026-12-02-multiplayer-town-spec.md`
+- 分支：`feat/multiplayer-town`
+- 日期：2026-12-02
+
+## 0. 约束与工作方式
+
+### 0.1 开发流程
+
+遵循根目录 `Agent.md`：
+
+- 后端代码只在 `src` 目录内改动。
+- TDD：每个任务先写测试，再写实现，测试通过后才算完成。
+- 开发任务通过子 agent 执行；每个任务给子 agent 提供本计划的章节、spec 章节和相关文件清单。
+- 分阶段开发：每个阶段完成后由用户手工测试，测试无误才进入下一阶段。
+- 最终测试通过后，单独新开一个子 agent 校验实际代码与 spec、plan 是否一致；不一致则修正文档或代码。
+- commit 信息使用中文；验收通过后才合并到主分支并推送。
+- 代码中禁止 emoji；import 放在文件顶部。
+
+### 0.2 环境与命令
+
+```powershell
+corepack pnpm install --frozen-lockfile
+cargo +1.88.0 build --locked -p host -p manager --bins
+corepack pnpm build
+corepack pnpm dev
+```
+
+检查命令：
+
+```powershell
+cargo +1.88.0 test --locked --workspace
+corepack pnpm test
+corepack pnpm typecheck
+```
+
+- Rust 测试覆盖 kernel、host、protocol、manager。
+- 前端测试使用 `node:test`，只运行 `scripts/tests/*.test.mjs` 和 `frontend/town-shared/tests/*.test.mjs`，新测试必须放在这两个目录之一。
+- 协议样本测试链：`crates/protocol/tests/wire.rs` 穷举变体并写出样本，`frontend/town-shared/tests/protocol-wire.test.mjs` 核对前端类型。
+
+### 0.3 阶段门禁
+
+每个阶段必须满足以下条件后才能进入下一阶段：
+
+1. 新增测试全部通过，全量测试无回归。
+2. 用户按本阶段的"手工验收"步骤操作通过。
+3. commit 完成，工作区干净。
+4. 本阶段涉及的文档已同步更新。
+
+## 1. 关键设计决策
+
+以下决策影响多个阶段，实施前需要确认。未经确认时按"推荐方案"执行。
+
+### 1.1 玩家角色统一用 resident + possession 建模（已确认）
+
+现状：`avatar` 是无住宅、不交给 Agent 的游客化身，且内核读档校验要求化身不能是 Agent（`crates/kernel/src/avatar/mod.rs` 的 `validate`）。
+
+推荐：多人版的所有玩家角色都建模为普通 resident：
+
+- 附身现有居民：对 resident 调用现有 `possess`。
+- 新建角色：用 `crates/host/src/join.rs` 的 `admit` 创建 resident，再对其 `possess`。
+- 玩家离线：`release_possession` 交还 AI，resident 继续生活。
+- 玩家回来：再次 `possess`。
+- 角色死亡：走现有生理死亡流程。
+
+好处：
+
+- 不需要让 avatar 变成 Agent，`validate` 的限制不用改。
+- 不需要多化身，`avatar::ID` 常量和旧单机化身逻辑保持不变。
+- AI 接管、新建角色、死亡全部复用现有 resident 能力。
+- 阶段 1 的范围缩小为"多附身 + 多控制"。
+
+代价：
+
+- 玩家角色必须占用一个 resident 名额（住宅、人口）。
+- 旧档里的 `player_avatar` 仍按单机模式保留，不参与多人控制。
+
+如果放弃此方案，改为"多化身 + 让化身可被 Agent 驱动"，需要额外改动 `avatar` 的读档校验、会话创建和 `wants_request` 的排除条件，工作量明显更大。
+
+### 1.2 控制归属
+
+在 resident 上记录"由哪个玩家控制"：
+
+- `possession::Control` 增加 `owner: PlayerId`，或在 Actor 上增加 `controller: Option<PlayerId>`。
+- 推荐加在 `Control` 上，避免 Actor 多一个长期字段；读档时随 possession 一起持久化。
+- `history.rs` 的 `current_state` 是逐字段显式拷贝，新增字段必须同步，否则撤离/回流会丢控制归属。
+
+### 1.3 多附身
+
+- `World::possessed()` 从"第一个被附身者"改为按 actor 查询。
+- 删除 `possess` 中"全局只能有一个附身"的前置条件。
+- 保留"附身目标不能被另一个玩家控制"的按目标互斥。
+- `player_id()` 不再作为全局入口，改为调用方显式传 actor id；保留旧方法用于单机兼容，标注弃用。
+- 读档校验 `validate_player_actor` 与 `validate_avatar` 中的数量上限改为按玩家校验，不再限制世界总数。
+
+### 1.4 存档版本
+
+- kernel 的 `SCHEMA_VERSION` 从 5 升到 6；host 的 `migration::SCHEMA_VERSION` 从 8 升到 9。
+- 新增 `Backup` 变体和迁移函数，旧档读入后控制归属为空。
+- 旧档回归夹具放在 `crates/host/tests/fixtures/`，参照 `save-v5`。
+- 注意区分两个 `check_identity`：地图身份与存档身份不是同一套。
+
+### 1.5 世界暂停语义
+
+- 世界持续运转，玩家控制角色不再暂停世界。
+- 只有房主显式暂停才暂停整个世界的推进。
+- `crates/host/src/runtime.rs` 的 `next_pace` 去掉"有租约就暂停"的判断。
+
+### 1.6 断线与 AI 接管
+
+- 租约心跳超时 15 秒，重连窗口 30 秒（沿用 `lease.rs`）。
+- 超过窗口：对角色调用 `release_possession`，resident 回到 AI 驱动。
+- 玩家重连：凭 token 恢复租约，再 `possess` 收回角色。
+- 进程重启时现有实现直接交还 AI（`main.rs`），多人版保持这一行为，不额外持久化租约。
+
+### 1.7 可见性过滤放在 host 广播层
+
+- `network.rs` 的 `broadcast` 当前把同一份消息发给所有连接，并录进录像。
+- 旁观者看不到心里话，必须在 host 广播时按连接裁剪，不能只靠前端。
+- 推荐新增按连接构造消息的广播函数，只对 `Roster` 的 `thought` 等私密字段做过滤。
+- 录像记录完整广播，属于服务器侧数据；文档需要说明这一点。
+
+### 1.8 玩家身份进入世界
+
+- manager 登录后为玩家签发世界会话 token，token 里包含玩家 ID 和过期时间，用服务器密钥签名。
+- 打开世界时把 token 放进 endpoint 查询参数，替换现有世界级 `connection_token` 的单一口令。
+- host 握手时验证签名和过期时间，把连接绑定到玩家 ID；命令不再信任客户端自报的身份。
+- 现有 `--connection-token` 保留为兼容路径，单机模式继续使用。
+
+## 2. 阶段 1：内核多角色
+
+### 2.1 目标
+
+多个连接可以各自附身不同的 resident，互相看得见、可以交谈；同一目标仍不能被两个连接同时控制。本阶段不做账号、不做新建角色、不做公网。
+
+### 2.2 改动清单
+
+内核：
+
+- `crates/kernel/src/possession.rs`：`possessed`、`player_id`、`player_control`、`possess`、`release_possession`、`validate_player_actor`、`migrate_departed_possession`。
+- `crates/kernel/src/avatar/commands.rs`、`avatar/view.rs`：所有 `player_id()` 调用改为显式目标。
+- `crates/kernel/src/history.rs`：`current_state` 增加控制归属字段。
+- `crates/kernel/src/snapshot.rs`：版本号与读档校验。
+- `crates/kernel/src/interactions/commands.rs`：`player_pair_place` 支持双方都是玩家。
+- `crates/kernel/src/miracle.rs`、`sightings.rs`：移除对唯一玩家 ID 的假设。
+
+host：
+
+- `crates/host/src/avatar/mod.rs`：`Control` 单例改为按连接和目标的映射。
+- `crates/host/src/avatar/command.rs`：`enter`、`take_over`、`resume_control`、`release_player` 的占用判断改为按目标。
+- `crates/host/src/avatar/input.rs`、`tick.rs`：方向输入按控制者独立。
+- `crates/host/src/avatar/view.rs`：`occupied_elsewhere` 改为按目标。
+- `crates/host/src/runtime.rs`：`next_pace` 暂停语义。
+- `crates/host/src/transaction.rs`：回滚覆盖新的控制结构。
+- `crates/host/src/network.rs`：连接绑定玩家 ID 的入口（本阶段可先用查询参数模拟）。
+
+协议：
+
+- `crates/protocol/src/roster.rs`：`RosterMember` 增加控制者字段。
+- 新增玩家列表消息（可为阶段 4 预留，但结构本阶段定下）。
+- `crates/protocol/tests/wire.rs`、`tests/wire/samples.rs`、`frontend/town-shared/src/protocol.ts` 同步。
+
+前端：
+
+- `frontend/town-shared/src/avatar/lease.ts`：存储键加入玩家维度。
+- `frontend/town-shared/src/avatar/controller.ts`：处理控制权变更和新名册字段。
+- `frontend/town-shared/src/info/strip.ts`：显示角色由谁控制。
+- `frontend/town-2d/src/launcher/page.ts`：本阶段可先用 URL 参数模拟两个玩家，不做登录。
+
+### 2.3 任务
+
+每个任务交给一个子 agent，先写测试再写实现。
+
+**T1.1 内核多附身**
+
+- 先写测试：`crates/kernel/tests/possession_multi.rs`
+  - 两个不同 resident 可以同时被附身。
+  - 释放其中一个不影响另一个。
+  - 同一个 resident 不能被附身两次。
+  - 附身目标附带控制归属，读档后恢复。
+- 实现：`possession.rs` 的查询与前置校验，`avatar/commands.rs`、`avatar/view.rs` 的入口改为显式目标。
+- 验收：`cargo +1.88.0 test -p kernel`。
+
+**T1.2 控制归属进存档**
+
+- 先写测试：kernel 的存档往返用例，覆盖 `history::current_state` 的字段拷贝。
+- 实现：`Control.owner`、`history.rs`、`snapshot.rs` 版本与校验。
+- 验收：kernel 测试通过，旧档能读。
+
+**T1.3 存档迁移**
+
+- 先写测试：`crates/host/tests/persistence.rs` 增加旧版本夹具的迁移用例。
+- 实现：kernel 版本 6、host 版本 9、迁移与备份。
+- 验收：`cargo +1.88.0 test -p host --test persistence`。
+
+**T1.4 host 多控制面**
+
+- 先写测试：`crates/host/tests/multiplayer.rs`
+  - 两个连接各附身不同 resident，均成功。
+  - 第二个连接附身同一 resident 返回占用。
+  - 两个连接的方向输入互不影响。
+  - 一个连接断线后，其角色交还 AI，另一个不受影响。
+- 同时反向改写 `crates/host/tests/avatar.rs`、`tests/possession.rs` 中"第二连接一律被拒"的旧断言。
+- 实现：`Control` 映射、`avatar/command.rs`、`input.rs`、`tick.rs`、`view.rs`、`transaction.rs`。
+- 验收：`cargo +1.88.0 test -p host`。
+
+**T1.5 暂停语义**
+
+- 先写测试：多人持控时世界时间仍推进；房主暂停才停。
+- 实现：`runtime.rs` 的 `next_pace`。
+- 验收：`cargo +1.88.0 test -p host`。
+
+**T1.6 协议与名册**
+
+- 先写测试：`crates/protocol/tests/wire.rs` 的变体清单与样本。
+- 实现：`RosterMember` 控制者字段、玩家列表消息、前端 `protocol.ts`。
+- 验收：`cargo +1.88.0 test -p protocol`、`corepack pnpm test`。
+
+**T1.7 前端多控制者**
+
+- 先写测试：`frontend/town-shared/tests/` 或 `scripts/tests/` 中增加租约键与名册渲染用例。
+- 实现：`lease.ts`、`controller.ts`、`info/strip.ts`。
+- 验收：`corepack pnpm test`、`corepack pnpm typecheck`。
+
+### 2.4 手工验收
+
+1. `corepack pnpm dev` 启动。
+2. 打开两个浏览器窗口，用两个不同的模拟玩家身份进入同一个世界。
+3. 两个窗口分别附身两个不同居民，都能移动和说话，互相能在名册和场景里看到。
+4. 第二个窗口尝试附身第一个窗口控制的居民，被拒绝并提示。
+5. 关闭一个窗口，等待超过重连窗口，确认该居民恢复 AI 行为。
+6. 重新打开窗口，确认可以重新附身。
+
+### 2.6 当前状态
+
+- T1.1 到 T1.7 的代码与自动化测试已完成并提交。
+- 待用户按 2.4 手工验收；验收通过后进入阶段 2。
+
+### 2.5 风险
+
+- `possession.rs` 被 game_mode、miracle、sightings、interactions 广泛引用，改动后必须跑全量测试。
+- `history.rs` 的显式字段拷贝容易漏，必须用往返测试覆盖。
+- 两个 `check_identity` 和两个 `SCHEMA_VERSION` 不要混用。
+
+## 3. 阶段 2：公网接入
+
+### 3.1 目标
+
+玩家用昵称和口令登录，凭邀请码加入世界；世界只能由管理员创建；服务通过 Nginx 反向代理按公网 IP 访问。
+
+### 3.2 改动清单
+
+manager：
+
+- `crates/manager/src/lib.rs`：监听地址可配置；启动时读取环境变量并同步管理员。
+- `crates/manager/src/http.rs`、`routes.rs`：登录、注册、世界列表、邀请码、管理接口、权限校验。
+- `crates/manager/src/hosts.rs`：为每个玩家签发 world session token，替换世界级单一口令。
+- `crates/manager/src/creation.rs`：建镇与保存接口只允许管理员。
+- `crates/manager/src/storage.rs`：用户、成员关系、邀请码、注册码的持久化。
+
+host：
+
+- `crates/host/src/network.rs`：验证玩家 token，连接绑定玩家 ID。
+- `crates/host/src/startup.rs`：新增共享密钥或公钥参数。
+
+前端：
+
+- 新增登录页、注册页、世界列表过滤、邀请码入口。
+- `frontend/town-2d/src/launcher/page.ts` 的 `refresh()` 改为按登录玩家过滤。
+- `frontend/town-2d/src/launcher/creator.ts` 的建镇入口按管理员显示。
+- 去掉进镇前的 `pauseWorld(endpoint)`。
+
+部署：
+
+- 新增 Nginx 反向代理配置说明（放在 `docs/README.md`，不新增说明文档）。
+- 环境变量：`TOWN_ADMIN_USER`、`TOWN_ADMIN_PASSWORD`，每次启动同步。
+- 口令使用慢哈希并加盐；会话使用 HttpOnly Cookie。
+
+### 3.3 任务
+
+**T2.1 用户与登录**
+
+- 先写测试：`crates/manager/tests/http.rs` 覆盖注册码、注册、登录、口令哈希、禁用、删除、管理员重置。
+- 实现：用户存储、口令哈希、会话 Cookie、管理员环境变量同步。
+- 验收：manager 测试通过。
+
+**T2.2 邀请码与成员关系**
+
+- 先写测试：邀请码生成、加入、失效、重置；成员关系过滤世界列表；管理员指派与撤销房主。
+- 实现：邀请码、成员关系与房主字段的存储和接口。
+- 验收：manager 测试通过。
+
+**T2.3 世界创建权限**
+
+- 先写测试：非管理员建镇与保存被拒绝；管理员可以创建。
+- 实现：`creation.rs` 权限校验，前端入口按角色显示。
+- 验收：manager 测试、前端 typecheck。
+
+**T2.4 玩家 token 与世界连接**
+
+- 先写测试：host 握手拒绝无效或过期 token；有效 token 绑定玩家 ID。
+- 实现：token 签发与验证、endpoint 生成、前端连接参数。
+- 验收：host 测试、端到端测试。
+
+**T2.5 公网监听与反代**
+
+- 先写测试：监听地址配置生效；本机来源校验在反向代理下可配置。
+- 实现：`bind` 可配置、`routes.rs` 的来源校验策略。
+- 交付：Nginx 配置说明，明确 HTTP 明文风险。
+- 验收：在服务器上按说明部署，远程浏览器可以访问。
+
+**T2.6 容量限制**
+
+- 先写测试：世界总数超过 10 时拒绝创建；单世界超过 6 名玩家时拒绝加入。
+- 实现：管理服务的世界数量检查、host 或 manager 的单世界玩家上限。
+- 验收：manager 与 host 测试通过。
+
+### 3.4 手工验收
+
+1. 先在本地局域网验证：管理员登录并创建世界，其他设备用局域网 IP 访问。
+2. 管理员登录，创建世界并生成邀请码。
+3. 另一台机器打开服务地址，注册账号，用邀请码加入，进入世界。
+4. 非管理员看不到建镇入口，直接调用接口也被拒绝。
+5. 管理员在后台重置某玩家口令，玩家用新口令登录。
+6. 第 7 名玩家尝试加入同一世界被拒绝；创建第 11 个世界被拒绝。
+
+## 4. 阶段 3：新建角色
+
+### 4.1 目标
+
+管理员维护角色库；玩家可以新建一个角色，角色交给 AI 生活，断线或离开后继续由 AI 驱动；角色死亡后可以重新选择。
+
+### 4.2 改动清单
+
+manager：
+
+- 角色库的增删改查、AI 生成、生成后微调。
+- 玩家与新建角色的绑定、每人一个的约束。
+- 复用 `crates/agent/src/completion.rs` 的 `template_prompt`、`parse_template`、`looks::look_prompt`。
+
+host 与 kernel：
+
+- 新建角色走 `join.rs` 的 `admit`，创建 resident。
+- 玩家控制该 resident 用现有 `possess`。
+- 断线或离开用 `release_possession` 交还 AI。
+- 死亡事件释放玩家占用。
+
+前端：
+
+- 角色选择页：附身现有居民或新建角色。
+- 角色库管理界面（管理员）。
+- 角色死亡提示与重新选择入口。
+
+### 4.3 任务
+
+**T3.1 角色库存储与校验**
+
+- 先写测试：角色库增删改查、字段校验、生成结果解析。
+- 实现：manager 角色库模块，复用 `library.rs` 的存储方式。
+- 验收：manager 测试。
+
+**T3.2 模型生成与微调**
+
+- 先写测试：提示词拼装、模型返回解析、失败回退。
+- 实现：调用现有 completion 能力，生成后允许编辑再保存。
+- 验收：manager 测试。
+
+**T3.3 新建角色进世界**
+
+- 先写测试：从角色库创建 resident、玩家附身、AI 接管、重连收回。
+- 实现：`join.rs` 与 `possess`/`release_possession` 串联，绑定玩家。
+- 验收：host 与 kernel 测试。
+
+**T3.4 每人一个与死亡释放**
+
+- 先写测试：已有角色时不能新建；死亡后可以新建；删除账号释放角色。
+- 实现：绑定约束与死亡事件处理。
+- 验收：manager、host 测试。
+
+**T3.5 前端角色选择与角色库**
+
+- 先写测试：角色选择流程、未占用过滤、管理员入口。
+- 实现：角色选择页、角色库页面、死亡提示。
+- 验收：`corepack pnpm test`、`corepack pnpm typecheck`。
+
+### 4.4 手工验收
+
+1. 管理员在角色库用一句话生成一个角色，微调后保存。
+2. 玩家新建该角色，进入世界，可以操控它。
+3. 关闭窗口，超过重连窗口后，该角色由 AI 继续生活。
+4. 重新登录并收回角色，控制权恢复。
+5. 让角色因饥饿或受伤死亡，确认收到通知，并且可以重新新建。
+
+## 5. 阶段 4：收尾
+
+### 5.1 目标
+
+补齐旁观过滤、玩家列表、房主离场和手机端适配，完成长期运行验证。
+
+### 5.2 任务
+
+**T4.1 旁观可见性过滤**
+
+- 先写测试：旁观连接收到的名册不含任何角色的心里话；控制者能看到自己的。
+- 实现：host 广播按连接裁剪，录像保持完整并记录说明。
+- 验收：host 测试、手工旁观对比。
+
+**T4.2 玩家列表**
+
+- 先写测试：在线玩家与控制角色显示；观战者匿名。
+- 实现：玩家列表面板，挂到 `frontend/town-shared/src/shell/panels.ts` 的登记表。
+- 验收：前端测试、手工验收。
+
+**T4.3 房主离场**
+
+- 先写测试：房主离线后管理操作被拒，管理员仍可介入。
+- 实现：房主判断按世界成员，不按连接。
+- 验收：manager 测试。
+
+**T4.4 手机端适配**
+
+- 先写测试：角色选择、玩家列表在紧凑布局下可用。
+- 实现：按 `data-layout`、`data-input` 分支调整。
+- 验收：手机尺寸下手工验收。
+
+**T4.5 长期运行**
+
+- 连续运行 24 小时，多玩家反复进出、断线、重连。
+- 检查存档增长、模型调用量、内存和日志。
+- 验收：无数据损坏，费用在预期内。
+
+## 6. 回归与兼容
+
+- 全量 Rust 测试和前端测试在每个阶段结束时必须通过。
+- 旧单玩家存档必须能读取；旧存档读入后没有玩家控制归属，按单机模式继续使用。
+- 录像格式不改；多人录像包含所有广播，属于服务器侧数据。
+- 协议样本测试必须覆盖新增消息。
+
+## 7. 文档一致性校验
+
+最终测试通过后，新开一个子 agent：
+
+1. 对照 `docs/spec/2026-12-02-multiplayer-town-spec.md` 和本计划，逐条核对实际实现。
+2. 检查是否有功能未实现、行为与文档不一致、文档遗漏。
+3. 输出差异清单；由我修正代码或文档，直到一致。
+
+## 8. 风险与未决
+
+- 阶段 1 触碰内核核心，回归面最大，必须先完成并有完整测试。
+- `Control` 从单例改为映射后，事务回滚和录像路径都要重新验证。
+- 玩家 token 的设计涉及 manager 与 host 的信任边界，需要在阶段 2 单独评审。
+- 角色库的 AI 生成依赖模型可用性和费用，需要失败回退。
+- 世界持续运转的模型费用需要监控，阶段 4 给出统计方式。
