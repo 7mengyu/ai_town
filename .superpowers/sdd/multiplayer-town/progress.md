@@ -87,3 +87,13 @@ Task 4: fix round 1/5 starting (1 open — 异步回执关闭已离开的角色�
 Task 4: fix round 1/5 (1 addressed, 0 open — 迟到回执仅在角色页仍打开时关闭，保留业务结果与当前页面；commits 2cf211f0..41f5a968). 新增问题0。
 Task 4: complete (commits 7a96994b..41f5a968, 1 existing build-warning minor). 实现87c1a834、修复1a3fec29，报告2cf211f0/41f5a968仅资料；已核实两个报告提交均未改变各自src树。最新顺序前端全量64通过/2Windows跳过、typecheck/build通过，375x667 Chrome触屏实际自测与截图已查看；Android真机、多会话和用户联合验收未做。
 - 用户要求的T4.2-T4.4代码任务均已完成并评审；下一步本次续接范围最终只读核对，T4.5留最后讨论，不启动长期服务。
+- 最终只读核对未通过：Important6、Minor3，详final-check-report.md。分项评审完成不等于累计交界通过；已向用户明确仍有代码/文档修复，非仅剩测试。
+Final check: Ruling: 当前manager所有open均认证并启动受管host，满运行槽不再隐式关闭别镇；默认并发槽对齐既有世界总数上限10，保留既有max-running配置，直接单机host不变 — 自动LRU关闭绕开被关闭镇权限且破坏持续运行 — 若日后需要独立单机manager自动换镇，应另行明确定义模式，当前不造未来flag。
+Final check: remediation starting (base69a92845), one fresh implementer owns entire findings list and final sequential verification. T4.5/manual acceptance remain pending.
+- 2026-12-04 用户最新明确边界：完成当前任务后停止；仅再启用一个只读子agent确认spec/plan是否需更新；不要执行T4.5，后续测试用户自行手动进行。当前已确认终核修复与必要自动化回归继续，禁止扩查扩修历史问题/新增手工验收/长期服务。
+- 终核修复定向结果：I1 HTTP无randomUUID的控制/天气入口RED→GREEN；I2受管游客拒绝并切换真实resident回归；I3全部名册投影、录像完整与名单排除；I4真实读口与离线归属私密保护含真正行为RED→GREEN；I5满槽拒冷开而不关闭别镇；I6同步既有README/spec/plan；M1/M2/M3均已有RED/GREEN。最终顺序全量验证正在进行，尚未宣称通过。
+Final remediation: complete (commit d294a3be320876847f5db22d8b22044f892d498d). 已列I1-I6/M1-M3修复完成，最终同版本顺序验证Rust265通过0失败0忽略，前端69通过0失败2既有Windows mkfifo跳过，fmt/typecheck/build通过；既有Vite709kB提示。真实LAN手机/多会话/真实模型未验，无T4.5或24小时运行。
+- 按用户最后指令，代码开发已停止。仅启用spec_plan_check只读核对当前spec/plan是否需更新；不再进行测试、浏览器/服务、源代码修改或扩展审计。核对结论交用户后停止全部工作，main未合并、未推送。
+Spec/plan check: complete (source HEAD d294a3be), report spec-plan-check-report.md. 结论仍需9项文档同步，均可校正文档处理；历史真实验证数字不替换。主要涉及当前状态/最新自动化证据、角色权限用词、resident与单机游客、完整隐私覆盖与录像、租约生命周期、DOM覆盖/手验状态、手机异步返回与HTTP兼容、失效访问重试、成员上限与在线名单区别。
+- 用户要求的是确认是否需更新后停止；已报告9项清单，未继续编辑spec/plan或代码。代码开发与自动化已停止，后续手工测试用户自行安排，T4.5/24小时运行未启动。未合并main、未推送。
+Session work: stopped after requested read-only spec/plan check. No further implementation, tests, browser, or long-running service scheduled.
