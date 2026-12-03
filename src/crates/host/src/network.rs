@@ -38,8 +38,6 @@ pub(crate) struct Peer {
     socket: TcpStream,
     /// 还没交给模拟循环的方向输入和到达的时刻，按先后排：化身按到达时刻换方向（见 avatar/tick.rs）。
     inputs: Vec<(Instant, ClientMsg)>,
-    /// 玩家 token 验证通过时的玩家 ID；未验证时为空。
-    pub(crate) player: Option<String>,
 }
 
 impl Peer {
@@ -146,7 +144,6 @@ pub(crate) fn listen(
                         sender: tx,
                         socket,
                         inputs: Vec::new(),
-                        player: player.clone(),
                     },
                 );
                 serve_connection(ws, rx, to_sim.clone(), id, player, &peers);

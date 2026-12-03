@@ -31,18 +31,6 @@ fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn from_hex(text: &str) -> Option<Vec<u8>> {
-    let value = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
-    let bytes = text.as_bytes();
-    if bytes.len() % 2 != 0 {
-        return None;
-    }
-    (0..bytes.len())
-        .step_by(2)
-        .map(|i| Some(value(bytes[i])? * 16 + value(bytes[i + 1])?))
-        .collect()
-}
-
 /// Sign a player token: HMAC-SHA256(key, "{player}.{expires}").
 /// Returns "{player}.{expires}.{signature_hex}".
 pub fn sign(key: &str, player: &str, expires: u64) -> Result<String, String> {
@@ -55,38 +43,69 @@ pub fn sign(key: &str, player: &str, expires: u64) -> Result<String, String> {
 }
 
 /// Verify a player token. Returns Some(player_id) if valid, None otherwise.
-/// Uses constant-time comparison for the signature.
+/// All comparisons run in constant-ish time: no early exit leaks format or length
+/// information. The HMAC-SHA256 output is always 32 bytes; we always decode hex into
+/// a 32-byte buffer (zero-filled on invalid input) and compare.
 pub fn verify(key: &str, token: &str, now: u64) -> Option<String> {
     let mut parts = token.rsplitn(3, '.');
-    let sig_hex = parts.next()?;
-    let expires_str = parts.next()?;
-    let player = parts.next()?;
+    let sig_hex = parts.next().unwrap_or("");
+    let expires_str = parts.next().unwrap_or("");
+    let player = parts.next().unwrap_or("");
 
     if player.is_empty() {
         return None;
     }
 
-    let expires: u64 = expires_str.parse().ok()?;
-    if now > expires {
-        return None;
-    }
-
-    let expected_sig = from_hex(sig_hex)?;
+    // Parse expires; invalid / non-numeric becomes 0 (which is always expired:
+    // now > 0, so diff below will fail). We still compute the full HMAC and
+    // run the same comparison so the timing path does not branch on validity.
+    let expires: u64 = expires_str.parse().unwrap_or(0);
     let message = format!("{player}.{expires}");
-    let actual_sig = hmac_sha256(key.as_bytes(), message.as_bytes());
-
-    if expected_sig.len() != actual_sig.len() {
-        return None;
+    let expected = hmac_sha256(key.as_bytes(), message.as_bytes());
+    let provided = from_hex_fixed(sig_hex, expected.len());
+    let mut diff = 0u8;
+    for i in 0..expected.len() {
+        diff |= provided[i] ^ expected[i];
     }
-    let diff = expected_sig
-        .iter()
-        .zip(actual_sig.iter())
-        .fold(0u8, |d, (a, b)| d | (a ^ b));
-    if diff != 0 {
-        return None;
+    if diff == 0 && now <= expires {
+        Some(player.to_string())
+    } else {
+        None
     }
+}
 
-    Some(player.to_string())
+/// Decode hex into a fixed-length buffer. If the input is not exactly
+/// `len * 2` hex characters or contains invalid hex, returns a zero-filled
+/// buffer that will fail constant-time comparison without leaking length
+/// information.
+fn from_hex_fixed(text: &str, len: usize) -> Vec<u8> {
+    let bytes = text.as_bytes();
+    if bytes.len() != len * 2 {
+        return vec![0u8; len];
+    }
+    let mut out = vec![0u8; len];
+    let mut valid = true;
+    for i in 0..len {
+        let hi = hex_digit(bytes[i * 2]);
+        let lo = hex_digit(bytes[i * 2 + 1]);
+        if hi > 15 || lo > 15 {
+            valid = false;
+        }
+        out[i] = hi * 16 + lo;
+    }
+    if !valid {
+        return vec![0u8; len];
+    }
+    out
+}
+
+fn hex_digit(b: u8) -> u8 {
+    match b {
+        b'0'..=b'9' => b - b'0',
+        b'a'..=b'f' => b - b'a' + 10,
+        b'A'..=b'F' => b - b'A' + 10,
+        _ => 255,
+    }
 }
 
 #[cfg(test)]

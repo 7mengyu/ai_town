@@ -156,7 +156,9 @@ impl Runtime {
                 player,
             } => {
                 if let Some(ref p) = player {
-                    self.connection_players.insert(connection, p.clone());
+                    self.connection_players
+                        .entry(connection)
+                        .or_insert_with(|| p.clone());
                 }
                 match *message {
                     ClientMsg::Avatar {
