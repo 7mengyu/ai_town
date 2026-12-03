@@ -204,7 +204,7 @@ fn handshake(
             Some(expected) => query.split('&').any(|part| part == expected),
         };
         if valid {
-            trusted = key.is_some();
+            trusted = key.is_some() && expected.is_some();
             Ok(response)
         } else {
             Err(tungstenite::http::Response::builder()

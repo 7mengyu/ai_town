@@ -39,6 +39,9 @@ pub struct Town {
     /// 周期存盘每拍都到点。缺省和正式运行一样 30 秒一次：命令和退出当场存，用例一般等不到周期
     /// 那一次；要看世界自己往前走的进度有没有存下来的用例打开它。
     pub autosave: bool,
+    /// 内部的会话口令：设置时以 `--connection-token` 启动，初始连接带 `?session=`。
+    /// 和正式运行一样，管理服务的内部连接没有 player token，因此是受信连接。
+    pub session: Option<String>,
     child: Option<Child>,
     stdin: Option<ChildStdin>,
 }
@@ -124,6 +127,7 @@ impl Town {
             persistent: true,
             args: Vec::new(),
             autosave: false,
+            session: None,
             child: None,
             stdin: None,
         }
@@ -198,6 +202,9 @@ impl Town {
         if self.autosave {
             command.args(["--autosave-seconds", "0"]);
         }
+        if let Some(session) = &self.session {
+            command.args(["--connection-token", session]);
+        }
         let mut child = command.spawn().unwrap();
         self.stdin = child.stdin.take();
         self.child = Some(child);
@@ -205,8 +212,13 @@ impl Town {
         loop {
             if let Ok(stream) = TcpStream::connect(("127.0.0.1", port)) {
                 stream.set_read_timeout(Some(WAIT)).unwrap();
+                let query = self
+                    .session
+                    .as_deref()
+                    .map(|session| format!("?session={session}"))
+                    .unwrap_or_default();
                 let (mut ws, _) =
-                    tungstenite::client(format!("ws://127.0.0.1:{port}"), stream).unwrap();
+                    tungstenite::client(format!("ws://127.0.0.1:{port}/{query}"), stream).unwrap();
                 if self.setup {
                     configure_world(&mut ws);
                 }

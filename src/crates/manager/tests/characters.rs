@@ -329,6 +329,52 @@ fn players_create_one_character_from_the_library() {
 }
 
 #[test]
+fn a_joined_template_cannot_be_taken_by_another_player() {
+    let manager = admin_manager("characters-taken");
+    write_templates(&manager);
+    let (admin, _) = admin_login(&manager);
+    let code = invite_code(&manager, &admin);
+    let (player_a, player_a_id) = member(&manager, &admin, &code, "xiaomei");
+    let (player_b, _) = member(&manager, &admin, &code, "xiaolan");
+    open_world(&manager, &admin);
+
+    let (status, body) = create_character(
+        &manager,
+        &player_a,
+        json!({ "template_id": "tpl_alpha", "template_version": 1 }),
+    );
+    assert_eq!(status, 200, "{body}");
+
+    // 同一个模板已经在这个世界里：在发给世界之前就按人口拒绝，B 不产生绑定。
+    let (status, body) = create_character(
+        &manager,
+        &player_b,
+        json!({ "template_id": "tpl_alpha", "template_version": 1 }),
+    );
+    assert_eq!(status, 409, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("已经在世界里"),
+        "{body}"
+    );
+    let (status, body) = characters(&manager, &player_b);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["binding"], Value::Null, "{body}");
+
+    let path = manager
+        .dir
+        .join("home/towns")
+        .join(TOWN)
+        .join("characters.json");
+    let file: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let entries = file["characters"].as_array().unwrap();
+    assert_eq!(entries.len(), 1, "{file}");
+    assert_eq!(entries[0]["user"], player_a_id.as_str(), "{file}");
+}
+
+#[test]
 fn characters_need_a_running_world() {
     let manager = admin_manager("characters-not-running");
     write_templates(&manager);

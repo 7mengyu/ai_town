@@ -9,11 +9,13 @@ use tungstenite::WebSocket;
 
 const KEY: &str = "test-key";
 
-/// 多人世界：配了玩家 token 密钥，普通连接（没有 player 参数）就是管理服务的受信连接。
+/// 多人世界：配了玩家 token 密钥和内部会话口令，普通连接（带 session、没有 player 参数）
+/// 就是管理服务的受信连接。
 fn multiplayer_town() -> Town {
     let mut town = Town::new();
     town.args = map_args(MAP_2D);
     town.args.extend(["--player-token-key".into(), KEY.into()]);
+    town.session = Some("test-session".into());
     town
 }
 

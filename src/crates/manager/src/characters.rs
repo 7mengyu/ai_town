@@ -267,6 +267,15 @@ pub(crate) fn create(app: &App, id: &str, user: &User, body: &Value) -> Result<V
     let world_id = population["population"]["world_id"]
         .as_str()
         .ok_or_else(|| ApiError::new(409, "世界没有准备好，请稍后重试"))?;
+    let joined: HashSet<&str> = population["population"]["residents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|resident| resident["template_id"].as_str())
+        .collect();
+    if joined.contains(template_id) {
+        return Err(ApiError::new(409, "这个角色已经在世界里了，换一个吧"));
+    }
     let request_id = crate::token();
     let command = json!({
         "type": "create_player_character",
