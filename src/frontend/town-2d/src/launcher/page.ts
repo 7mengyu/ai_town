@@ -29,6 +29,7 @@ import { storedDepthBlur } from 'town-shared/quality'
 import { installSelects } from 'town-shared/design/select'
 import { installFavicon, logoUrl } from 'town-shared/brand/brand'
 import { installHomeSettings } from './settings'
+import { createInvitePanel } from './invite'
 import { clockText, createSceneryBar, sceneryIcon, type Scenery } from './scenery'
 import { themeOf, type MapTheme } from '../map/themes'
 import { decoratePixels, pixelIcon } from 'town-shared/game/pixel'
@@ -233,12 +234,12 @@ window.addEventListener(
   },
   { once: true }
 )
-const homeSettings = installHomeSettings({ music: launcherMusic })
 /** 刚建好的小镇：预览出来后先看整张图 */
 let fitNext = ''
 let selected: MapEntry | undefined,
   request = 0,
   maps: MapEntry[] = []
+let homeSettings: ReturnType<typeof installHomeSettings> | undefined
 
 /** theme 给景色条画天色轨道，world 给赏景挑曲子。own 是这座镇自己的时刻和天气：玩过的是存档停下的
  *  那一刻，没玩过的内置小镇是它最好看的时候（covers.ts 的 signatureOf），都没有就为空 */
@@ -641,7 +642,7 @@ async function refresh(id?: string) {
         prefabRow(maps).map((item) => ('spec' in item ? prefabOption(item) : mapOption(item))),
       ],
       [
-        '我建的',
+        '玩家世界',
         maps
           .filter((m) => !isBuiltinTown(m))
           .sort((a, b) => byPinyin.compare(a.name, b.name))
@@ -746,7 +747,7 @@ enter.onclick = async () => {
     $('preview-state').hidden = false
   }, 1500)
   try {
-    const [runtime] = await Promise.all([openMap(map.id), going.done])
+    await Promise.all([openMap(map.id), going.done])
     // 最后一帧和飞到位的那几样交给游戏页，垫着等场景建好（enterHandoff.ts）
     const image = shownPreview()?.map.still?.(2400)
     if (image) saveHandoff(map.id, image, going.flown)
@@ -766,14 +767,19 @@ $('pause-retry').onclick = () => {
   void refresh()
 }
 const actions = query<HTMLDetailsElement>(document, '#town-actions')
+const invite = query<HTMLButtonElement>(document, '#invite-town')
 const close = query<HTMLButtonElement>(document, '#close-town')
 const remove = query<HTMLButtonElement>(document, '#delete-town')
 const reset = query<HTMLButtonElement>(document, '#reset-town')
+const invitePanel = createInvitePanel()
+/** 管理操作只对当前世界的房主或管理员显示；服务端仍独立校验 */
 function updateActions() {
-  close.hidden = !selected?.running
-  remove.hidden = !selected?.deletable
-  reset.hidden = !selected?.id.startsWith('prefab-')
-  actions.hidden = close.hidden && remove.hidden && reset.hidden
+  const manage = !!selected?.canManage
+  invite.hidden = !manage
+  close.hidden = !manage || !selected?.running
+  remove.hidden = !manage || !selected?.deletable
+  reset.hidden = !manage || !selected?.id.startsWith('prefab-')
+  actions.hidden = invite.hidden && close.hidden && remove.hidden && reset.hidden
   if (actions.hidden) actions.open = false
 }
 document.addEventListener('click', (event) => {
@@ -785,6 +791,11 @@ actions.addEventListener('keydown', (event) => {
     actions.querySelector('summary')?.focus()
   }
 })
+invite.onclick = () => {
+  if (!selected?.canManage) return
+  actions.open = false
+  invitePanel.open(selected)
+}
 close.title = '保存当前进度并关闭小镇，下次进入时继续'
 close.onclick = async () => {
   const map = selected
@@ -824,6 +835,7 @@ async function syncRunning() {
   } catch {
     if (current === runningRequest) {
       close.hidden = true
+      invite.hidden = true
       actions.hidden = remove.hidden && reset.hidden
       if (actions.hidden) actions.open = false
     }
@@ -916,7 +928,7 @@ function startCreator(account: Account) {
       })
     },
     () => maps.map((m) => m.name),
-    () => homeSettings.connect(),
+    () => homeSettings!.connect(),
     // 保存并进镇：和「进入游戏」一样先打开，再进游戏页
     async (id) => {
       const runtime = await openMap(id)
@@ -993,6 +1005,7 @@ onBack(() => {
 // 先问登录：没登录时选镇页被登录层盖住，列表等登录后再拉；加入世界、登录、注册之后都从这里刷新
 void installAccount({
   async refresh(account, selectId) {
+    if (!homeSettings) homeSettings = installHomeSettings({ music: launcherMusic }, account.admin)
     $('map-empty').textContent = account.admin ? '还没有可用的小镇。' : '还没有加入任何世界。'
     startCreator(account)
     if (await refresh(selectId)) showIntro()

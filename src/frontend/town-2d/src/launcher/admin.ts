@@ -232,16 +232,14 @@ export function createAdminConsole() {
         owner,
         button('指派房主', () => {
           const userId = owner.value
-          if (!userId) {
-            setStatus('先选一个用户', true)
-            return
-          }
           void act(async () => {
             await request(`/api/admin/towns/${encodeURIComponent(town.id)}/owner`, {
               method: 'POST',
-              body: { user_id: userId },
+              body: { user_id: userId || null },
             })
-            return `已指派“${userName(userId)}”为“${town.name}”的房主`
+            return userId
+              ? `已指派“${userName(userId)}”为“${town.name}”的房主`
+              : `已撤销“${town.name}”的房主`
           })
         }),
         button('查看邀请码', () =>
@@ -249,9 +247,7 @@ export function createAdminConsole() {
             const { code } = await request<{ code: string }>(
               `/api/towns/${encodeURIComponent(town.id)}/invite`
             )
-            inviteText.textContent = `邀请码：${code}`
-            inviteText.hidden = false
-            return `“${town.name}”的邀请码已取出`
+            return `“${town.name}”的邀请码：${code}`
           })
         ),
         button('重置邀请码', () => {
@@ -265,9 +261,7 @@ export function createAdminConsole() {
           })
         })
       )
-      const inviteText = el('code', '', 'admin-code')
-      inviteText.hidden = true
-      row.append(info, actions, inviteText)
+      row.append(info, actions)
       list.append(row)
     }
     worldsSection.replaceChildren(

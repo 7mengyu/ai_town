@@ -191,6 +191,10 @@ export interface MapEntry {
   worldId?: string
   running?: boolean
   deletable?: boolean
+  /** 房主的用户编号；未指派为 null。旧的管理服务不带 */
+  owner?: string | null
+  /** 当前登录用户能管理这个世界（管理员或房主）；旧的管理服务不带 */
+  canManage?: boolean
   origin?: string
   /** 存档停在哪（读存档）：第几天、住了几个人、世界分钟、天气，住着谁（按入住先后，最多 8 位）；
    *  还没开始过的小镇是 null。后三项旧的管理服务不带 */

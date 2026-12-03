@@ -79,7 +79,7 @@ function homeTransport(): ModelTransport & { load(): Promise<ModelConfig> } {
   }
 }
 
-export function installHomeSettings(deps: { music: MusicControls }) {
+export function installHomeSettings(deps: { music: MusicControls }, admin: boolean) {
   const transport = homeTransport()
   const entry = button('', () => open(), 'launcher-settings hud-button')
   entry.append(pixelIcon('gear'), el('span', '设定'))
@@ -128,14 +128,17 @@ export function installHomeSettings(deps: { music: MusicControls }) {
   const ready = el('div', '', 'model-line ok')
   ready.append(el('i'), el('span', '内置模型下好了，进小镇请村民吧'))
   prompt.hidden = line.hidden = ready.hidden = true
-  query(document, '.launcher-notes').prepend(prompt, line, ready)
   let readyTimer = 0
-  onBuiltinInstalled((first) => {
-    if (!first) return
-    ready.hidden = false
-    clearTimeout(readyTimer)
-    readyTimer = window.setTimeout(() => (ready.hidden = true), 8000)
-  })
+  // 模型提示与下载只对管理员显示：模型服务接口本身也要求管理员
+  if (admin) {
+    query(document, '.launcher-notes').prepend(prompt, line, ready)
+    onBuiltinInstalled((first) => {
+      if (!first) return
+      ready.hidden = false
+      clearTimeout(readyTimer)
+      readyTimer = window.setTimeout(() => (ready.hidden = true), 8000)
+    })
+  }
 
   // ---------- 设定页 ----------
   const dialog = el('dialog', '', 'home-settings')
@@ -180,10 +183,9 @@ export function installHomeSettings(deps: { music: MusicControls }) {
   })
   const display = createDisplayPage(undefined, false)
   const body = el('div', '', 'hs-body')
+  // 模型、建镇用的模型只给管理员；普通玩家只保留声音、显示这些本机设置
+  if (admin) body.append(builtin, models, tool)
   body.append(
-    builtin,
-    models,
-    tool,
     sound.el,
     display.el,
     el('p', '世界观、村民、调用额度跟着小镇走，进入小镇后点「设定」修改。', 'hs-note')
@@ -196,7 +198,7 @@ export function installHomeSettings(deps: { music: MusicControls }) {
   function open() {
     sound.onShow?.()
     display.onShow?.()
-    renderSettings()
+    if (admin) renderSettings()
     dialog.showModal()
     body.scrollTop = 0
     offBack = onBack(() => {
@@ -395,10 +397,12 @@ export function installHomeSettings(deps: { music: MusicControls }) {
       // 读不到（旧的管理服务没有这个接口）就不提示，不挡着进小镇
     })
   }
-  refresh()
-  onBuiltin(render)
-  // 打开游戏时：接着下被打断的下载，开着自动更新就看有没有新版本
-  void autoUpdateBuiltin()
+  if (admin) {
+    refresh()
+    onBuiltin(render)
+    // 打开游戏时：接着下被打断的下载，开着自动更新就看有没有新版本
+    void autoUpdateBuiltin()
+  }
 
   /** 建镇页没连模型时直接弄这个连接弹层，连好后首页的提示也跟着收起 */
   return { connect }

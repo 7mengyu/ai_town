@@ -78,6 +78,26 @@ test('players log in to see only the worlds they joined', async () => {
       visible.map((town) => town.id),
       ['default-town']
     )
+    // 管理员指派房主后，房主在列表里看到 canManage，并能自己查看、重置邀请码
+    const assigned = await call(m.origin, '/api/admin/towns/default-town/owner', {
+      method: 'POST',
+      body: { user_id: registered.data.id },
+      cookie: admin,
+    })
+    assert.equal(assigned.status, 200)
+    const owned = (await call(m.origin, '/api/towns', { cookie: player })).data.towns
+    assert.equal(owned[0].owner, registered.data.id)
+    assert.equal(owned[0].canManage, true)
+    const ownerInvite = await call(m.origin, '/api/towns/default-town/invite', { cookie: player })
+    assert.equal(ownerInvite.status, 200)
+    assert(ownerInvite.data.code)
+    const resetInvite = await call(m.origin, '/api/towns/default-town/invite/reset', {
+      method: 'POST',
+      body: {},
+      cookie: player,
+    })
+    assert.equal(resetInvite.status, 200)
+    assert.notEqual(resetInvite.data.code, ownerInvite.data.code)
 
     // 登出后列表重新被拒
     assert.equal(

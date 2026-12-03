@@ -410,7 +410,8 @@ test('safe close: failed saves preserve the same live world, block switching, an
     assert(saved.world.minutes >= after.sim_minutes)
     const resumed = await m.api('/default-town/open', {})
     assert.equal(resumed.worldId, town.worldId)
-    assert.equal((await roster(resumed)).sim_minutes, saved.world.minutes)
+    // 冷启动不再强制暂停（R1b）：重开的世界从存盘那一刻接着走，第一次名册可能已经往前走了
+    assert((await roster(resumed)).sim_minutes >= saved.world.minutes)
     assert.equal((await m.api('/default-town/close', {})).closed, true)
     assert.equal(await m.stop(), 0, m.output())
   } finally {

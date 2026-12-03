@@ -156,7 +156,7 @@
   color: var(--text);
 }
 
-/* ---------- 加入世界 ---------- */
+/* ---------- 加入世界、房主查看邀请码 ---------- */
 .join-world {
   width: min(360px, calc(100% - 32px));
   padding: 0;
@@ -200,6 +200,17 @@
 }
 .join-cancel:hover {
   background: var(--surface-sunken);
+}
+.invite-code {
+  display: flex;
+  margin: 0;
+}
+.invite-code code {
+  flex: 1;
+  padding: 10px 12px;
+  font-size: 14px;
+  text-align: center;
+  user-select: all;
 }
 
 /* ---------- 管理后台 ---------- */
