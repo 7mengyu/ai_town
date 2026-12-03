@@ -105,17 +105,24 @@ impl Characters {
         self.write(&dir, &file)
     }
 
-    /// 释放绑定；没有这位玩家的条目时不重写文件。
-    pub(crate) fn release(&self, id: &str, user: &str) -> Result<(), ApiError> {
+    /// 只在绑定仍指向核对过的居民时释放；没有匹配条目时不重写文件并返回 false。
+    pub(crate) fn release_if(
+        &self,
+        id: &str,
+        user: &str,
+        resident_id: &str,
+    ) -> Result<bool, ApiError> {
         let dir = self.town_dir(id)?;
         let _guard = self.lock();
         let mut file = self.read(&dir)?;
         let before = file.characters.len();
-        file.characters.retain(|entry| entry.user != user);
-        if file.characters.len() != before {
-            self.write(&dir, &file)?;
+        file.characters
+            .retain(|entry| !(entry.user == user && entry.resident_id == resident_id));
+        if file.characters.len() == before {
+            return Ok(false);
         }
-        Ok(())
+        self.write(&dir, &file)?;
+        Ok(true)
     }
 
     /// 删除用户后清掉他在所有世界里的角色绑定；世界与居民本身不删，角色留给 AI。
@@ -236,7 +243,8 @@ pub(crate) fn list(app: &App, id: &str, user: &User) -> Result<Value, ApiError> 
             if exists && alive {
                 Some(entry)
             } else {
-                app.characters.release(id, &user.id)?;
+                app.characters
+                    .release_if(id, &user.id, &entry.resident_id)?;
                 None
             }
         }
@@ -279,7 +287,8 @@ pub(crate) fn create(app: &App, id: &str, user: &User, body: &Value) -> Result<V
             ));
         }
         // 角色已死或不在世界里：释放旧绑定，允许重新从角色库选择。
-        app.characters.release(id, &user.id)?;
+        app.characters
+            .release_if(id, &user.id, &entry.resident_id)?;
     }
     let (template, _) = app.library.get(template_id)?;
     if template.archived {
@@ -349,4 +358,66 @@ pub(crate) fn create(app: &App, id: &str, user: &User, body: &Value) -> Result<V
     };
     app.characters.bind(id, entry.clone())?;
     Ok(json!({ "binding": entry }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "town-manager-characters-{name}-{}-{}",
+            std::process::id(),
+            unix_now_nanos()
+        ));
+        fs::create_dir_all(dir.join("towns/demo")).unwrap();
+        fs::write(dir.join("towns/demo/map.json"), "{}").unwrap();
+        dir
+    }
+
+    fn unix_now_nanos() -> u128 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    }
+
+    fn entry(user: &str, resident_id: &str) -> CharacterEntry {
+        CharacterEntry {
+            user: user.into(),
+            resident_id: resident_id.into(),
+            template_id: "tpl_alpha".into(),
+            name: "Alpha".into(),
+            created_at: 1,
+        }
+    }
+
+    /// 释放必须和核对过的居民编号一致：并发新建后，旧请求不能删掉新绑定。
+    #[test]
+    fn release_if_only_removes_the_binding_that_was_checked() {
+        let dir = scratch_dir("release-if");
+        let characters = Characters::new(dir.clone());
+        characters
+            .bind("demo", entry("player", "resident-a"))
+            .unwrap();
+
+        assert!(!characters
+            .release_if("demo", "player", "resident-other")
+            .unwrap());
+        assert_eq!(
+            characters
+                .mine("demo", "player")
+                .unwrap()
+                .unwrap()
+                .resident_id,
+            "resident-a"
+        );
+
+        assert!(characters
+            .release_if("demo", "player", "resident-a")
+            .unwrap());
+        assert!(characters.mine("demo", "player").unwrap().is_none());
+
+        let _ = fs::remove_dir_all(dir);
+    }
 }
