@@ -2,6 +2,7 @@
 use crate::error::ApiError;
 use serde_json::{json, Value};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 /// 随应用发的内置小镇：（编号, 应用自带的地图）。第一次运行时放进用户目录，不能删；名称和简介跟随应用版本。
@@ -13,6 +14,9 @@ pub const BUILTIN_TOWNS: [(&str, &str); 3] = [
 ];
 /// 应用发布的默认地图（世界服务没指定地图时用它）。
 pub const BUILTIN_MAP: &str = BUILTIN_TOWNS[0].1;
+
+/// 一台服务器暂定最多运行 10 个世界，具体上限按容量测试调整。重复保存已有世界不算新增。
+pub const MAX_WORLDS: usize = 10;
 
 /// 内置小镇自带的地图；不是内置小镇时为空。
 fn builtin_map(id: &str) -> Option<&'static str> {
@@ -206,6 +210,11 @@ impl Storage {
         if existing()? {
             return Ok(());
         }
+        if self.world_count()? >= MAX_WORLDS {
+            return Err(ApiError::bad(format!(
+                "服务器上的世界已达上限 {MAX_WORLDS} 个"
+            )));
+        }
         let saving = self
             .root
             .join("towns")
@@ -226,6 +235,27 @@ impl Storage {
             }
         }
         written
+    }
+
+    /// 有效世界数量：跳过隐藏目录、非法编号和读不出的地图（含已停用的 3D 存档），与列表口径一致。
+    fn world_count(&self) -> Result<usize, ApiError> {
+        let entries = match fs::read_dir(self.root.join("towns")) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(e.into()),
+        };
+        let mut count = 0;
+        for entry in entries {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !entry.file_type()?.is_dir() || name.starts_with('.') || safe_id(&name).is_err() {
+                continue;
+            }
+            if self.load(&name).is_ok() {
+                count += 1;
+            }
+        }
+        Ok(count)
     }
 
     pub fn load(&self, id: &str) -> Result<TownMap, MapError> {

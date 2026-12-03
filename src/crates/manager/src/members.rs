@@ -12,6 +12,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// 一个世界同时允许 2-6 名玩家；房主也是成员，占一个名额。
+const MAX_MEMBERS: usize = 6;
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct MemberEntry {
     user: String,
@@ -174,6 +177,11 @@ impl Members {
         let mut file = self.read_members(&dir)?;
         if file.members.iter().any(|m| m.user == user.id) {
             return Ok(json!({ "world_id": id }));
+        }
+        if file.members.len() >= MAX_MEMBERS {
+            return Err(ApiError::bad(format!(
+                "该世界玩家已满（上限 {MAX_MEMBERS} 人）"
+            )));
         }
         file.members.push(MemberEntry {
             user: user.id.clone(),
