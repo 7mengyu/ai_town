@@ -154,6 +154,7 @@ impl Runtime {
                 connection,
                 message,
                 player,
+                trusted,
             } => {
                 if let Some(ref p) = player {
                     self.connection_players
@@ -181,7 +182,7 @@ impl Runtime {
                     message @ ClientMsg::AvatarInput { .. } => {
                         self.avatar_input(connection, message, Instant::now())
                     }
-                    other => self.command(connection, other, clients),
+                    other => self.command(connection, trusted, other, clients),
                 }
             }
         }

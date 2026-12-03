@@ -973,8 +973,9 @@ export type ServerMsg =
       message: string
       state: AvatarState
     }
-  /** 连接后的第一条：客户端据此核对进的是哪个小镇、哪版地图；不是管理进程启动的小镇没有 town_id */
-  | { type: 'world_identity'; town_id: string | null; map_hash: string }
+  /** 连接后的第一条：客户端据此核对进的是哪个小镇、哪版地图；不是管理进程启动的小镇没有 town_id。
+   *  多人联机（host 配了玩家 token 密钥）为 true，玩家新建角色走管理服务 */
+  | { type: 'world_identity'; town_id: string | null; map_hash: string; multiplayer: boolean }
   | {
       type: 'chat_history'
       resident: string
@@ -1132,6 +1133,17 @@ export type ServerMsg =
   | { type: 'join_preview'; preview: JoinPreview }
   | { type: 'resident_joined'; outcome: JoinOutcome }
   | { type: 'join_result'; op_id: string; outcome?: JoinOutcome }
+  /** 管理服务（受信连接）按角色库新建居民的回应 */
+  | {
+      type: 'character_created'
+      request_id: string
+      ok: boolean
+      message: string
+      resident_id?: string
+      name?: string
+    }
+  /** 一位居民是否还在、是否活着；管理服务释放绑定用 */
+  | { type: 'resident_status'; request_id: string; resident_id: string; exists: boolean; alive: boolean }
 
 /** 意图的结束谓词；线上取值就是中文 */
 type UntilPredicate = '天亮' | '天黑'
@@ -1326,6 +1338,19 @@ export type ClientMsg =
       persona?: Omit<TemplateFields, 'appearance'> & { appearance?: Appearance }
     }
   | { type: 'get_resident_join_result'; world_id: string; op_id: string }
+  /** 管理服务（受信会话连接）为指定玩家从角色库新建一位居民 */
+  | {
+      type: 'create_player_character'
+      request_id: string
+      world_id: string
+      player_id: string
+      template_id: string
+      template_version: number
+      name?: string
+      template: ResidentTemplate
+    }
+  /** 查询一位居民是否还在、是否活着 */
+  | { type: 'get_resident_status'; request_id: string; resident_id: string }
   | { type: 'get_agent_config' | 'get_diary'; resident?: string }
   /** 说自己在看哪位村民的角色卡细节（回 resident_detail，之后变了再发）；不带 resident 是不看了。
    *  一条连接同时只看一位，断线后世界不记得，重连要再说一遍 */

@@ -33,6 +33,8 @@ pub(crate) struct JoinRequest {
     pub model: Option<ModelChoice>,
     /// 预制小镇给这位选手的人设；没带时照模板
     pub persona: Option<TemplateFields>,
+    /// 管理服务送来的模板：有它时直接采用，不再查 host 的村民库
+    pub template: Option<ResidentTemplate>,
 }
 
 impl JoinRequest {
@@ -55,6 +57,13 @@ impl JoinRequest {
             .map(|p| serde_json::to_string(p).unwrap_or_default());
         if let Some(persona) = &persona {
             parts.push(persona);
+        }
+        let template = self
+            .template
+            .as_ref()
+            .map(|t| serde_json::to_string(t).unwrap_or_default());
+        if let Some(template) = &template {
+            parts.push(template);
         }
         fingerprint(&parts)
     }
@@ -204,7 +213,7 @@ impl Runtime {
         home: Option<&str>,
     ) -> Outcome {
         Outcome::reply(ServerMsg::JoinPreview {
-            preview: self.preview(template_id, None, name, home),
+            preview: self.preview(template_id, None, None, name, home),
         })
     }
 
@@ -213,6 +222,98 @@ impl Runtime {
             .then(|| self.population.joins.get(&op_id).map(|r| r.outcome.clone()))
             .flatten();
         Outcome::reply(ServerMsg::JoinResult { op_id, outcome })
+    }
+
+    /// 管理服务按角色库新建一位玩家角色：只有受信连接可用，走正常加入事务并回 CharacterCreated。
+    /// host 不保存玩家绑定，player_id 只用于后续对照。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn create_player_character(
+        &mut self,
+        trusted: bool,
+        request_id: String,
+        world_id: String,
+        _player_id: String,
+        template_id: String,
+        template_version: u64,
+        name: Option<String>,
+        template: ResidentTemplate,
+        clients: &Clients,
+    ) -> Outcome {
+        if !trusted {
+            return Outcome::reply(character_created(
+                request_id,
+                false,
+                "只有管理服务可以新建角色".into(),
+                None,
+                None,
+            ));
+        }
+        let problem = if template.template_id != template_id {
+            Some("模板编号与角色内容不一致".to_string())
+        } else if template.version != template_version {
+            Some(format!(
+                "模板已更新到第 {} 版，请刷新后重试",
+                template.version
+            ))
+        } else if template.archived {
+            Some("这位角色已经收起，不能再选".to_string())
+        } else {
+            validate_fields(&template.fields)
+                .err()
+                .map(|e| format!("角色字段不合规：{e}"))
+        };
+        if let Some(problem) = problem {
+            return Outcome::reply(character_created(request_id, false, problem, None, None));
+        }
+        let req = JoinRequest {
+            op_id: request_id.clone(),
+            world_id,
+            template_id,
+            template_version,
+            name: name.unwrap_or_default(),
+            home: None,
+            model: None,
+            persona: None,
+            template: Some(template),
+        };
+        let outcome = self.join(req, clients);
+        // 加入事务把结果记在操作编号下；同号重试也按记录回同样的结果。
+        let reply = match self
+            .population
+            .joins
+            .get(&request_id)
+            .map(|record| record.outcome.clone())
+        {
+            Some(joined) if joined.ok => character_created(
+                request_id,
+                true,
+                joined.message,
+                joined.resident_id,
+                joined.name,
+            ),
+            Some(joined) => character_created(request_id, false, joined.message, None, None),
+            None => character_created(
+                request_id,
+                false,
+                "新建角色没有完成，请稍后重试".into(),
+                None,
+                None,
+            ),
+        };
+        outcome.and_reply(reply)
+    }
+
+    /// 一位居民是否还在世界里、是否活着；管理服务释放绑定前用它确认。
+    pub(crate) fn resident_status(&self, request_id: String, resident_id: String) -> Outcome {
+        let actor = self.world.actor(&resident_id);
+        let exists = actor.is_some();
+        let alive = actor.is_some_and(|a| !a.needs.body.dead);
+        Outcome::reply(ServerMsg::ResidentStatus {
+            request_id,
+            resident_id,
+            exists,
+            alive,
+        })
     }
 
     pub(crate) fn failed_join(&self, op_id: &str, message: String) -> JoinOutcome {
@@ -228,17 +329,18 @@ impl Runtime {
         }
     }
 
-    /// 只校验、不占房。`expected_version` 只有正式加入时才检查。
+    /// 只校验、不占房。`expected_version` 只有正式加入时才检查；带 `template` 时用它代替村民库里的模板。
     fn preview(
         &self,
         template_id: &str,
+        template: Option<&ResidentTemplate>,
         expected_version: Option<u64>,
         name: Option<&str>,
         home: Option<&str>,
     ) -> JoinPreview {
         let mut problems = Vec::new();
         let (name, version, persona_chars) =
-            self.template_problems(template_id, expected_version, name, &mut problems);
+            self.template_problems(template, template_id, expected_version, name, &mut problems);
         if name.is_empty() || name.chars().count() > NAME_MAX_CHARS {
             problems.push(format!("入村姓名须为 1–{NAME_MAX_CHARS} 个字符"));
         }
@@ -306,20 +408,24 @@ impl Runtime {
     /// 返回最终入村姓名（缺省用模板姓名）、模板版本、人设字数。
     fn template_problems(
         &self,
+        template: Option<&ResidentTemplate>,
         template_id: &str,
         expected_version: Option<u64>,
         name: Option<&str>,
         problems: &mut Vec<String>,
     ) -> (String, u64, usize) {
-        let Some(t) = self.library.get(template_id) else {
+        let Some(t) = template.or_else(|| self.library.get(template_id)) else {
             problems.push("模板不存在".into());
             return (name.unwrap_or("").trim().to_string(), 0, 0);
         };
-        if t.archived {
-            problems.push("这位已经收起了，先放回列表再请".into());
-        }
-        if expected_version.is_some_and(|v| v != t.version) {
-            problems.push(format!("模板已更新到第 {} 版，请重新预览", t.version));
+        // 显式模板由管理服务校验过版本与归档状态，这里只查世界里的占用与人设长度。
+        if template.is_none() {
+            if t.archived {
+                problems.push("这位已经收起了，先放回列表再请".into());
+            }
+            if expected_version.is_some_and(|v| v != t.version) {
+                problems.push(format!("模板已更新到第 {} 版，请重新预览", t.version));
+            }
         }
         if let Some(r) = self.population.joined_from(template_id) {
             problems.push(format!(
@@ -380,6 +486,7 @@ impl Runtime {
         let preview = self.preview(
             &template_id,
             None,
+            None,
             persona.as_ref().map(|p| p.name.as_str()),
             None,
         );
@@ -398,6 +505,7 @@ impl Runtime {
             home: preview.home,
             model,
             persona: persona.map(|p| *p),
+            template: None,
         };
         let plan = self.plan_join(&req)?;
         self.admit(&plan, &req, req.fingerprint())
@@ -477,6 +585,7 @@ impl Runtime {
     fn plan_join(&self, req: &JoinRequest) -> Result<JoinPlan, String> {
         let preview = self.preview(
             &req.template_id,
+            req.template.as_ref(),
             Some(req.template_version),
             Some(&req.name),
             req.home.as_deref(),
@@ -487,11 +596,14 @@ impl Runtime {
         if let Some(model) = &req.model {
             self.settings.check_choice(model)?;
         }
-        let template = self
-            .library
-            .get(&req.template_id)
-            .cloned()
-            .ok_or("模板不存在")?;
+        let template = match &req.template {
+            Some(template) => template.clone(),
+            None => self
+                .library
+                .get(&req.template_id)
+                .cloned()
+                .ok_or("模板不存在")?,
+        };
         let persona = match &req.persona {
             // 选手的人设：姓名取这次入住的名字，长相照模板，按村民库的规则校验
             Some(fields) => {
@@ -597,6 +709,23 @@ impl Runtime {
         self.population
             .remember_join(&req.op_id, print, outcome.clone());
         Ok(outcome)
+    }
+}
+
+/// 新建角色回执。
+fn character_created(
+    request_id: String,
+    ok: bool,
+    message: String,
+    resident_id: Option<String>,
+    name: Option<String>,
+) -> ServerMsg {
+    ServerMsg::CharacterCreated {
+        request_id,
+        ok,
+        message,
+        resident_id,
+        name,
     }
 }
 

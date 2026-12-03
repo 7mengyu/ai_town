@@ -71,6 +71,8 @@ pub(crate) enum NetworkEvent {
         message: Box<ClientMsg>,
         /// 玩家 token 验证通过时的玩家 ID；未验证时为空。
         player: Option<String>,
+        /// 管理服务的受信内部连接：配了玩家 token 密钥、没带玩家 token，且会话校验通过。
+        trusted: bool,
     },
     Disconnected(u64),
 }
@@ -130,7 +132,7 @@ pub(crate) fn listen(
                 let Ok(socket) = stream.try_clone() else {
                     return;
                 };
-                let Some((ws, player)) = handshake(
+                let Some((ws, player, trusted)) = handshake(
                     stream,
                     token.as_deref(),
                     player_token_key.as_deref(),
@@ -147,7 +149,7 @@ pub(crate) fn listen(
                         inputs: Vec::new(),
                     },
                 );
-                serve_connection(ws, rx, to_sim.clone(), id, player, &peers);
+                serve_connection(ws, rx, to_sim.clone(), id, player, trusted, &peers);
                 peers.lock().unwrap().remove(&id);
                 let _ = to_sim.send(NetworkEvent::Disconnected(id));
             });
@@ -161,13 +163,14 @@ pub(crate) fn listen(
 
 /// 握手：校验会话标识与玩家 token，成功后先发世界身份。任何一步失败都丢弃这条连接。
 /// 握手请求照 HANDSHAKE_WAIT 等；握完把读等待换成 READ_WAIT，再交给 serve_connection。
-/// 返回 (WebSocket, 玩家 ID)。玩家 token 验证通过时返回玩家 ID，否则为 None。
+/// 返回 (WebSocket, 玩家 ID, 是否受信)。玩家 token 验证通过时返回玩家 ID，否则为 None；
+/// 受信表示配了玩家 token 密钥、这条连接没带玩家 token，且会话校验通过（管理服务的内部连接）。
 fn handshake(
     stream: TcpStream,
     token: Option<&str>,
     player_token_key: Option<&str>,
     greeting: Option<&str>,
-) -> Option<(WebSocket<TcpStream>, Option<String>)> {
+) -> Option<(WebSocket<TcpStream>, Option<String>, bool)> {
     stream.set_nodelay(true).ok();
     stream.set_read_timeout(Some(HANDSHAKE_WAIT)).ok();
     stream.set_write_timeout(Some(WRITE_TIMEOUT)).ok();
@@ -178,6 +181,7 @@ fn handshake(
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let mut player_id: Option<String> = None;
+    let mut trusted = false;
     let mut ws = tungstenite::accept_hdr(stream, |request: &Request, response: Response| {
         let query = request.uri().query().unwrap_or("");
         // Check player token first (takes precedence)
@@ -200,6 +204,7 @@ fn handshake(
             Some(expected) => query.split('&').any(|part| part == expected),
         };
         if valid {
+            trusted = key.is_some();
             Ok(response)
         } else {
             Err(tungstenite::http::Response::builder()
@@ -216,7 +221,7 @@ fn handshake(
             return None;
         }
     }
-    Some((ws, player_id))
+    Some((ws, player_id, trusted))
 }
 
 /// 一条连接：把广播队列全部发出，再读一条客户端命令（超时即过），直到任一方向断开。
@@ -226,6 +231,7 @@ fn serve_connection(
     to_sim: SyncSender<NetworkEvent>,
     connection: u64,
     player: Option<String>,
+    trusted: bool,
     peers: &Peers,
 ) {
     loop {
@@ -257,6 +263,7 @@ fn serve_connection(
                         connection,
                         message: Box::new(msg),
                         player: player.clone(),
+                        trusted,
                     }) {
                         Ok(()) => {}
                         Err(TrySendError::Full(_)) => {

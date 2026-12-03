@@ -352,6 +352,22 @@ pub fn connect_again(ws: &WebSocket<TcpStream>) -> WebSocket<TcpStream> {
         .0
 }
 
+/// 以指定玩家身份连同一个世界：用服务器密钥签一个一小时后过期的 player token。
+pub fn connect_player(ws: &WebSocket<TcpStream>, key: &str, player: &str) -> WebSocket<TcpStream> {
+    let address = ws.get_ref().peer_addr().unwrap();
+    let stream = TcpStream::connect(address).unwrap();
+    stream.set_read_timeout(Some(WAIT)).unwrap();
+    let expires = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 3600;
+    let token = host::player_token::sign(key, player, expires).unwrap();
+    tungstenite::client(format!("ws://{address}/?player={token}"), stream)
+        .unwrap()
+        .0
+}
+
 #[track_caller]
 pub fn reply(ws: &mut WebSocket<TcpStream>, command: Value, kind: &str) -> Value {
     send(ws, command);

@@ -79,6 +79,8 @@ fn server_variants() -> Vec<String> {
         JoinPreview,
         ResidentJoined,
         JoinResult,
+        CharacterCreated,
+        ResidentStatus,
     })
 }
 
@@ -133,6 +135,8 @@ fn client_variants() -> Vec<String> {
         PreviewResidentJoin,
         JoinResident,
         GetResidentJoinResult,
+        CreatePlayerCharacter,
+        GetResidentStatus,
         GetDiary,
         GetNotebook,
         GetNotebookDetail,

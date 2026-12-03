@@ -9,7 +9,14 @@ import { spawnSync } from 'node:child_process'
 import { createReadStream } from 'node:fs'
 import { once } from 'node:events'
 import { seal } from '../mapgen/document.mjs'
-import { createTown, draftTown, root as source, startManager, worldQuery } from './support.mjs'
+import {
+  createCharacter,
+  createTown,
+  draftTown,
+  root as source,
+  startManager,
+  worldQuery,
+} from './support.mjs'
 const BUILTIN_TOWNS = ['default-town', 'spring-valley', 'broken-towers']
 const spec = {
   name: '隔离地图',
@@ -117,24 +124,8 @@ test('saved towns open in isolated worlds, come back after a restart, and are de
       'world_settings_saved'
     )
     assert.equal(cross.ok, false)
-    const preview = (
-      await query(a, { type: 'preview_resident_join', template_id: 'builtin_ashu' }, 'join_preview')
-    ).preview
-    const joined = await query(
-      a,
-      {
-        type: 'join_resident',
-        op_id: 'join-a',
-        world_id: a.worldId,
-        template_id: 'builtin_ashu',
-        template_version: preview.template_version,
-        name: preview.name,
-        home: preview.home,
-      },
-      'resident_joined'
-    )
-    assert.equal(joined.outcome.ok, true)
-    const id = joined.outcome.resident_id
+    const binding = await createCharacter(m, a.id, 'builtin_ashu')
+    const id = binding.resident_id
     const population = (await query(a, { type: 'get_population' }, 'population')).population
     assert.equal(population.residents.length, 1)
     assert.equal(

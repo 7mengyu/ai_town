@@ -632,6 +632,8 @@ pub fn admin_api(app: &App, req: &Request, rest: &str) -> Result<Response, ApiEr
             app.auth.delete(id, &actor)?;
             // 账号没了，成员关系与房主身份一起清掉；世界本身留着
             app.members.forget_user(id)?;
+            // 新建的角色释放给 AI 继续生活，居民本身留在世界
+            app.characters.forget_user(id)?;
             ok()
         }
         _ => Err(not_found()),

@@ -46,6 +46,8 @@ pub(crate) struct Runtime {
     pub watchers: crate::resident_detail::Watchers,
     /// 连接编号 -> 玩家 ID（由 player token 握手时绑定）
     pub(crate) connection_players: std::collections::BTreeMap<u64, String>,
+    /// 多人联机：host 配了玩家 token 密钥；玩家连接不能直接改角色库或新建居民
+    pub multiplayer: bool,
 }
 
 /// 一条消息发给谁。
@@ -101,13 +103,25 @@ pub(crate) fn error_msg(message: String) -> ServerMsg {
     }
 }
 
+/// 多人联机里玩家连接直接改角色库或新建居民时的说明。
+const PLAYER_LIBRARY_MESSAGE: &str = "多人联机里请用角色选择新建角色，角色库由管理员在管理后台维护";
+
 impl Runtime {
     /// 执行一条来自 `connection` 的命令：回执、查询结果与错误只发给它，状态变化广播给所有连接。
-    pub(crate) fn command(&mut self, connection: u64, msg: ClientMsg, clients: &Clients) {
+    pub(crate) fn command(
+        &mut self,
+        connection: u64,
+        trusted: bool,
+        msg: ClientMsg,
+        clients: &Clients,
+    ) {
         let request_id = msg.request_id().map(str::to_owned);
         let outcome = match self.gate(&msg) {
             Some(rejection) => Outcome::reply(rejection),
-            None => self.dispatch(msg, connection, clients),
+            None if self.rejects_player_library(connection, &msg) => {
+                Outcome::reply(self.rejection(&msg, PLAYER_LIBRARY_MESSAGE))
+            }
+            None => self.dispatch(msg, connection, trusted, clients),
         };
         let reply = |message: &mut ServerMsg| {
             if let ServerMsg::Error { request_id: id, .. } = message {
@@ -158,6 +172,19 @@ impl Runtime {
             return Some(self.rejection(msg, "请先设置世界观"));
         }
         None
+    }
+
+    /// 多人联机里，带玩家身份的连接不能直接改角色库或新建居民；没有玩家身份的受信连接照常可用。
+    fn rejects_player_library(&self, connection: u64, msg: &ClientMsg) -> bool {
+        self.multiplayer
+            && self.connection_players.contains_key(&connection)
+            && matches!(
+                msg,
+                ClientMsg::JoinResident { .. }
+                    | ClientMsg::SaveResidentTemplate { .. }
+                    | ClientMsg::GenerateResidentTemplate { .. }
+                    | ClientMsg::ArchiveResidentTemplate { .. }
+            )
     }
 
     /// 按命令自己的回执类型退回；没有专用回执的用通用错误。
@@ -233,6 +260,37 @@ impl Runtime {
                 ok: false,
                 message,
             },
+            ClientMsg::SaveResidentTemplate { request_id, .. }
+            | ClientMsg::ArchiveResidentTemplate { request_id, .. } => ServerMsg::TemplateSaved {
+                request_id: request_id.clone(),
+                ok: false,
+                message,
+                template: None,
+            },
+            ClientMsg::GenerateResidentTemplate { request_id, .. } => {
+                ServerMsg::TemplateGenerated {
+                    request_id: request_id.clone(),
+                    ok: false,
+                    message,
+                    fields: None,
+                }
+            }
+            ClientMsg::CreatePlayerCharacter { request_id, .. } => ServerMsg::CharacterCreated {
+                request_id: request_id.clone(),
+                ok: false,
+                message,
+                resident_id: None,
+                name: None,
+            },
+            ClientMsg::GetResidentStatus {
+                request_id,
+                resident_id,
+            } => ServerMsg::ResidentStatus {
+                request_id: request_id.clone(),
+                resident_id: resident_id.clone(),
+                exists: false,
+                alive: false,
+            },
             // 没有专用回执：门槛只可能拦下其中的 SetSpeed。
             ClientMsg::Avatar { .. }
             | ClientMsg::AvatarInput { .. }
@@ -257,10 +315,7 @@ impl Runtime {
             | ClientMsg::GetUsage
             | ClientMsg::GetResidentLibrary { .. }
             | ClientMsg::GetResidentTemplate { .. }
-            | ClientMsg::SaveResidentTemplate { .. }
             | ClientMsg::PreviewTemplatePersona { .. }
-            | ClientMsg::GenerateResidentTemplate { .. }
-            | ClientMsg::ArchiveResidentTemplate { .. }
             | ClientMsg::PreviewResidentJoin { .. }
             | ClientMsg::GetResidentJoinResult { .. }
             | ClientMsg::GetDiary { .. }
@@ -274,7 +329,13 @@ impl Runtime {
     }
 
     /// 唯一的分派表：每种客户端消息一行，新增消息编译器会指出漏项。
-    fn dispatch(&mut self, msg: ClientMsg, connection: u64, clients: &Clients) -> Outcome {
+    fn dispatch(
+        &mut self,
+        msg: ClientMsg,
+        connection: u64,
+        trusted: bool,
+        clients: &Clients,
+    ) -> Outcome {
         use ClientMsg::*;
         match msg {
             SetWeather {
@@ -441,10 +502,34 @@ impl Runtime {
                     home,
                     model,
                     persona: persona.map(|p| *p),
+                    template: None,
                 },
                 clients,
             ),
             GetResidentJoinResult { world_id, op_id } => self.join_result(&world_id, op_id),
+            CreatePlayerCharacter {
+                request_id,
+                world_id,
+                player_id,
+                template_id,
+                template_version,
+                name,
+                template,
+            } => self.create_player_character(
+                trusted,
+                request_id,
+                world_id,
+                player_id,
+                template_id,
+                template_version,
+                name,
+                *template,
+                clients,
+            ),
+            GetResidentStatus {
+                request_id,
+                resident_id,
+            } => self.resident_status(request_id, resident_id),
             GetChatHistory {
                 resident,
                 request_id,
@@ -799,10 +884,12 @@ fn world_id_of(msg: &ClientMsg) -> Option<&str> {
         | ClientMsg::JoinResident { world_id, .. }
         | ClientMsg::SetResidentAppearance { world_id, .. }
         | ClientMsg::SetResidentBody { world_id, .. } => Some(world_id),
+        ClientMsg::CreatePlayerCharacter { world_id, .. } => Some(world_id),
         // 化身命令自己核对世界，查加入结果按世界编号查不到就返回空。
         ClientMsg::Avatar { .. }
         | ClientMsg::AvatarInput { .. }
-        | ClientMsg::GetResidentJoinResult { .. } => None,
+        | ClientMsg::GetResidentJoinResult { .. }
+        | ClientMsg::GetResidentStatus { .. } => None,
         ClientMsg::GetChatHistory { .. }
         | ClientMsg::GetWorldSettings
         | ClientMsg::GetRecordings
@@ -848,6 +935,7 @@ fn requires_ready(msg: &ClientMsg) -> bool {
         | ClientMsg::JoinResident { .. }
         | ClientMsg::SetResidentAppearance { .. }
         | ClientMsg::SetResidentBody { .. } => true,
+        ClientMsg::CreatePlayerCharacter { .. } => true,
         ClientMsg::GameModeControl { .. } => true,
         ClientMsg::SetSpeed { speed, .. } => *speed > 0.0,
         ClientMsg::Content { command, .. } => !matches!(command, ContentCommand::Detail { .. }),
@@ -891,6 +979,7 @@ fn requires_ready(msg: &ClientMsg) -> bool {
         | ClientMsg::ArchiveResidentTemplate { .. }
         | ClientMsg::PreviewResidentJoin { .. }
         | ClientMsg::GetResidentJoinResult { .. }
+        | ClientMsg::GetResidentStatus { .. }
         | ClientMsg::GetDiary { .. }
         | ClientMsg::GetNotebook { .. }
         | ClientMsg::GetNotebookDetail { .. }

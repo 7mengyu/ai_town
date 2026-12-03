@@ -296,6 +296,15 @@ impl Hosts {
             .map(|r| (r.endpoint.clone(), r.port))
     }
 
+    /// 运行中世界的内部管理地址（带 session，不带玩家 token）；没在运行时为空。
+    pub(crate) fn endpoint(&self, id: &str) -> Option<String> {
+        self.running
+            .lock()
+            .unwrap()
+            .get(id)
+            .map(|r| r.endpoint.clone())
+    }
+
     /// 仅「本次最终存档已确认」并且「正常退出」才算关闭成功。等待期间保留登记、stdin 和
     /// 控制连接；超时只报错，不杀世界，后续 close 继续等同一次请求，不能把晚到的回执误配给新请求。
     pub fn close(&self, id: &str) -> Result<(), ApiError> {

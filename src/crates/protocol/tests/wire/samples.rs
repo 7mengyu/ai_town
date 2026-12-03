@@ -427,6 +427,7 @@ pub fn server_samples() -> Vec<ServerMsg> {
         ServerMsg::WorldIdentity {
             town_id: Some("default-town".into()),
             map_hash: "abc".into(),
+            multiplayer: true,
         },
         ServerMsg::AvatarState {
             state: AvatarSession {
@@ -991,6 +992,19 @@ pub fn server_samples() -> Vec<ServerMsg> {
         ServerMsg::JoinResult {
             op_id: "op1".into(),
             outcome: Some(join_outcome()),
+        },
+        ServerMsg::CharacterCreated {
+            request_id: "char-1".into(),
+            ok: true,
+            message: "小禾从南入口来到小镇".into(),
+            resident_id: Some("resident_xiaohe".into()),
+            name: Some("小禾".into()),
+        },
+        ServerMsg::ResidentStatus {
+            request_id: "status-1".into(),
+            resident_id: "resident_xiaohe".into(),
+            exists: true,
+            alive: true,
         },
     ]
 }
@@ -1990,6 +2004,19 @@ pub fn client_samples() -> Vec<ClientMsg> {
         ClientMsg::GetResidentJoinResult {
             world_id: "w1".into(),
             op_id: "op1".into(),
+        },
+        ClientMsg::CreatePlayerCharacter {
+            request_id: "char-1".into(),
+            world_id: "w1".into(),
+            player_id: "user_1".into(),
+            template_id: "builtin_xiaohe".into(),
+            template_version: 1,
+            name: Some("小禾".into()),
+            template: Box::new(template()),
+        },
+        ClientMsg::GetResidentStatus {
+            request_id: "status-1".into(),
+            resident_id: "resident_xiaohe".into(),
         },
         ClientMsg::GetDiary {
             resident: Some("resident_ashu".into()),

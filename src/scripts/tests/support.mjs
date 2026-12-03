@@ -158,6 +158,19 @@ export async function createTown(manager, spec) {
   })
 }
 
+/** 管理员在这个世界里从角色库新建一个角色，返回绑定（resident_id、name 等）。
+ *  玩家连接不能直接 join_resident，新建角色统一走管理服务。 */
+export async function createCharacter(manager, townId, templateId) {
+  const { templates } = await manager.api(`/${townId}/characters`)
+  const template = templates.find((t) => t.template_id === templateId)
+  assert.ok(template, `角色库里没有 ${templateId}`)
+  const { binding } = await manager.api(`/${townId}/characters`, {
+    template_id: template.template_id,
+    template_version: template.version,
+  })
+  return binding
+}
+
 /** 连上世界、可选地发一条命令，等到第一条符合条件的消息就断开 */
 export function worldQuery(endpoint, command, predicate, timeout = 5000) {
   return new Promise((resolve, reject) => {

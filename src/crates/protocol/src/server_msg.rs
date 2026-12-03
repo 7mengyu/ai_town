@@ -64,6 +64,8 @@ pub enum ServerMsg {
     WorldIdentity {
         town_id: Option<String>,
         map_hash: String,
+        /// 多人联机：host 配了玩家 token 密钥，玩家连接带身份；新建角色走管理服务。
+        multiplayer: bool,
     },
     AvatarState {
         #[serde(serialize_with = "crate::sorted")]
@@ -312,5 +314,22 @@ pub enum ServerMsg {
         op_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         outcome: Option<JoinOutcome>,
+    },
+    /// 管理服务按角色库新建居民的结果
+    CharacterCreated {
+        request_id: String,
+        ok: bool,
+        message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resident_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// 一位居民是否还在、是否活着
+    ResidentStatus {
+        request_id: String,
+        resident_id: String,
+        exists: bool,
+        alive: bool,
     },
 }

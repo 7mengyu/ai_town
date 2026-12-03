@@ -253,6 +253,7 @@ fn build_runtime(
         reels,
         watchers: Default::default(),
         connection_players: std::collections::BTreeMap::new(),
+        multiplayer: args.player_token_key.is_some(),
     })
 }
 
@@ -289,6 +290,7 @@ fn serve(mut runtime: Runtime, args: &Args, map_hash: String) -> Result<(), Host
     let identity = protocol::ServerMsg::WorldIdentity {
         town_id: args.town_id.clone(),
         map_hash,
+        multiplayer: args.player_token_key.is_some(),
     };
     // 经 Value 输出，键按字母序，与握手和就绪文件里原来的裸 JSON 逐字节相同。
     let identity =

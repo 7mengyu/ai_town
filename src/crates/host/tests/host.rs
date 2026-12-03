@@ -4,6 +4,7 @@ mod support;
 
 mod agent_trace;
 mod avatar;
+mod characters;
 mod commands;
 mod content;
 mod multiplayer;

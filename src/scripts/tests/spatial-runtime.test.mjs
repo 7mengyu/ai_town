@@ -4,7 +4,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { APPEARANCE_SET } from '../mapgen/budget.mjs'
-import { createTown, startManager, worldQuery } from './support.mjs'
+import { createCharacter, createTown, startManager, worldQuery } from './support.mjs'
 import { position } from '../../frontend/town-shared/src/spatial.ts'
 
 test('residents at runtime prop stations remain visible and possessable after removal and reload', async () => {
@@ -29,23 +29,8 @@ test('residents at runtime prop stations remain visible and possessable after re
         )
       ).ok
     )
-    const preview = (
-      await query({ type: 'preview_resident_join', template_id: 'builtin_ashu' }, 'join_preview')
-    ).preview
-    const joined = await query(
-      {
-        type: 'join_resident',
-        op_id: 'join',
-        world_id: town.worldId,
-        template_id: 'builtin_ashu',
-        template_version: preview.template_version,
-        name: preview.name,
-        home: preview.home,
-      },
-      'resident_joined'
-    )
-    assert.ok(joined.outcome.ok)
-    const resident = joined.outcome.resident_id
+    const binding = await createCharacter(m, town.id, 'builtin_ashu')
+    const resident = binding.resident_id
     const file = path.join(root, 'towns', town.id, 'world.json')
     const map = JSON.parse(await fs.readFile(started.map, 'utf8'))
     await m.api(`/${town.id}/close`, {})

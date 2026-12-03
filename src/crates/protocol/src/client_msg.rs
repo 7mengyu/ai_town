@@ -6,7 +6,7 @@
 use crate::{
     ActiveModelChoice, AgentLimits, ContentCommand, LibraryFilter, ModelChoice,
     NotebookDetailQuery, NotebookQuery, PlaceNear, ProviderConfigMsg, ProviderKeyMsg,
-    TemplateFields,
+    ResidentTemplate, TemplateFields,
 };
 use serde::{Deserialize, Serialize};
 
@@ -346,6 +346,22 @@ pub enum ClientMsg {
         world_id: String,
         op_id: String,
     },
+    /// 管理服务（受信 session 连接）为指定玩家从角色库新建一个 resident。
+    CreatePlayerCharacter {
+        request_id: String,
+        world_id: String,
+        player_id: String,
+        template_id: String,
+        template_version: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        template: Box<ResidentTemplate>,
+    },
+    /// 查询一位居民是否还在、是否活着（管理服务释放绑定用）
+    GetResidentStatus {
+        request_id: String,
+        resident_id: String,
+    },
     /// 读日志（回 Diary）
     GetDiary {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -420,7 +436,9 @@ impl ClientMsg {
             | GetNotebook { request_id, .. }
             | GetNotebookDetail { request_id, .. }
             | SetAgentLimits { request_id, .. }
-            | SetAgentTrace { request_id, .. } => Some(request_id),
+            | SetAgentTrace { request_id, .. }
+            | CreatePlayerCharacter { request_id, .. }
+            | GetResidentStatus { request_id, .. } => Some(request_id),
             JoinResident { op_id, .. } | GetResidentJoinResult { op_id, .. } => Some(op_id),
             AvatarInput { .. }
             | GetWorldSettings

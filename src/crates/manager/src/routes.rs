@@ -329,6 +329,17 @@ fn api(app: &App, req: &Request, rest: &str, get: bool) -> Result<Response, ApiE
             let actor = app.auth.current(req)?;
             ok(app.members.invite_code(id, &actor)?)
         }
+        // 玩家新建角色：登录、加入世界后从角色库挑一个（见 characters.rs）
+        (true, "characters") => {
+            let actor = app.auth.current(req)?;
+            ok(crate::characters::list(app, id, &actor)?)
+        }
+        (false, "characters") => {
+            let actor = app.auth.current(req)?;
+            let request = body(req)?;
+            let _serial = app.town_lock(id);
+            ok(crate::characters::create(app, id, &actor, &request)?)
+        }
         (false, "invite/reset") => {
             body(req)?;
             let actor = app.auth.current(req)?;
