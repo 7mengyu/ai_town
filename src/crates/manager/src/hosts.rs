@@ -41,6 +41,8 @@ pub struct Hosts {
     pub config: PathBuf,
     pub max_running: usize,
     pub mock_llm: bool,
+    /// HMAC 签名密钥：签发给玩家的 token。
+    player_token_key: String,
     running: Mutex<HashMap<String, Record>>,
 }
 
@@ -55,6 +57,7 @@ impl Hosts {
         config: PathBuf,
         max_running: usize,
         mock_llm: bool,
+        player_token_key: String,
     ) -> Self {
         Self {
             host_bin,
@@ -62,6 +65,7 @@ impl Hosts {
             config,
             max_running,
             mock_llm,
+            player_token_key,
             running: Mutex::new(HashMap::new()),
         }
     }
@@ -100,7 +104,8 @@ impl Hosts {
     /// 打开小镇：已在运行就核对身份后直接返回，否则启动 host 并等它写就绪文件。
     /// 调用方把各次打开排成一个接一个（App::opening），正在启动的小镇不在 running 里，
     /// 并排着启动的话这里的名额检查拦不住；同一小镇的开关也由调用方串行，跑满时由调用方先腾出位置。
-    pub fn open(&self, storage: &Storage, id: &str) -> Result<Value, ApiError> {
+    /// `player_id` 是当前登录用户，用于签发玩家专属 token。
+    pub fn open(&self, storage: &Storage, id: &str, player_id: &str) -> Result<Value, ApiError> {
         let map = storage.map(id)?;
         let existing = self.is_running(id).then(|| self.endpoint(id)).flatten();
         if let Some(endpoint) = existing {
@@ -113,7 +118,28 @@ impl Hosts {
                 record.lease = lease.clone();
             }
             verify(&endpoint, id, &map.hash)?;
-            return info(storage, id, &map.document, &map.hash, &endpoint, &lease);
+            // Generate a player-specific endpoint for this user (no session param)
+            let expires = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0)
+                + 3600;
+            let player_token = host::player_token::sign(&self.player_token_key, player_id, expires)
+                .map_err(|e| ApiError::bad(e))?;
+            // Frontend endpoint uses only ?player= (no session)
+            let front_endpoint = endpoint
+                .split('?')
+                .next()
+                .map(|base| format!("{base}?player={player_token}"))
+                .unwrap_or(endpoint);
+            return info(
+                storage,
+                id,
+                &map.document,
+                &map.hash,
+                &front_endpoint,
+                &lease,
+            );
         }
         if self.full() {
             return Err(ApiError::bad(format!(
@@ -145,6 +171,8 @@ impl Hosts {
                 &token,
                 "--shutdown-token",
                 &shutdown_token,
+                "--player-token-key",
+                &self.player_token_key,
                 "--stop-on-stdin-close",
             ]);
         if self.mock_llm {
@@ -190,6 +218,21 @@ impl Hosts {
             }
             std::thread::sleep(Duration::from_millis(80));
         };
+        // Generate player token for frontend (no session param)
+        let expires = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+            + 3600;
+        let player_token = host::player_token::sign(&self.player_token_key, player_id, expires)
+            .map_err(|e| ApiError::bad(e))?;
+        // Frontend endpoint uses only ?player= (no session);
+        // internal Record.endpoint keeps ?session= for management paths.
+        let front_endpoint = endpoint
+            .split('?')
+            .next()
+            .map(|base| format!("{base}?player={player_token}"))
+            .unwrap_or(endpoint.clone());
         self.running.lock().unwrap().insert(
             id.to_owned(),
             Record {
@@ -203,8 +246,16 @@ impl Hosts {
                 lease: lease.clone(),
             },
         );
-        let opened = verify(&endpoint, id, &map.hash)
-            .and_then(|_| info(storage, id, &map.document, &map.hash, &endpoint, &lease));
+        let opened = verify(&endpoint, id, &map.hash).and_then(|_| {
+            info(
+                storage,
+                id,
+                &map.document,
+                &map.hash,
+                &front_endpoint,
+                &lease,
+            )
+        });
         if opened.is_err() {
             let _ = self.close(id);
         }

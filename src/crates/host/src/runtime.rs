@@ -44,6 +44,8 @@ pub(crate) struct Runtime {
     pub reels: Option<crate::recording_commands::ReelSource>,
     /// 各连接在看哪位村民的角色卡细节（见 resident_detail.rs）
     pub watchers: crate::resident_detail::Watchers,
+    /// 连接编号 -> 玩家 ID（由 player token 握手时绑定）
+    pub(crate) connection_players: std::collections::BTreeMap<u64, String>,
 }
 
 /// 一条消息发给谁。

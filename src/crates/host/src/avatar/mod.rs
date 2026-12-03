@@ -142,6 +142,7 @@ impl Runtime {
         match event {
             NetworkEvent::Disconnected(id) => {
                 self.watchers.forget(id);
+                self.connection_players.remove(&id);
                 if let Some(control) = self.avatar_control.get_mut(id) {
                     control.lease.disconnect(Instant::now());
                     control.halt();
@@ -152,29 +153,35 @@ impl Runtime {
             NetworkEvent::Command {
                 connection,
                 message,
-            } => match *message {
-                ClientMsg::Avatar {
-                    world_id,
-                    request_id,
-                    epoch,
-                    sequence,
-                    command,
-                } => self.avatar_command(
-                    connection,
-                    AvatarRequest {
+                player,
+            } => {
+                if let Some(ref p) = player {
+                    self.connection_players.insert(connection, p.clone());
+                }
+                match *message {
+                    ClientMsg::Avatar {
                         world_id,
                         request_id,
                         epoch,
                         sequence,
                         command,
-                    },
-                    clients,
-                ),
-                message @ ClientMsg::AvatarInput { .. } => {
-                    self.avatar_input(connection, message, Instant::now())
+                    } => self.avatar_command(
+                        connection,
+                        AvatarRequest {
+                            world_id,
+                            request_id,
+                            epoch,
+                            sequence,
+                            command,
+                        },
+                        clients,
+                    ),
+                    message @ ClientMsg::AvatarInput { .. } => {
+                        self.avatar_input(connection, message, Instant::now())
+                    }
+                    other => self.command(connection, other, clients),
                 }
-                other => self.command(connection, other, clients),
-            },
+            }
         }
     }
 

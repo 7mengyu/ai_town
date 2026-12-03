@@ -203,6 +203,7 @@ fn api(app: &App, req: &Request, rest: &str, get: bool) -> Result<Response, ApiE
             Ok(Response::raw_json(map.bytes))
         }
         (false, "open") => {
+            let user = app.auth.current(req)?;
             let automatic = body(req)?["automatic"].as_bool().unwrap_or(false);
             let _opening = app.opening();
             if app.stopping() {
@@ -211,7 +212,7 @@ fn api(app: &App, req: &Request, rest: &str, get: bool) -> Result<Response, ApiE
             app.refuse_displaced(id, automatic)?;
             app.make_room(id)?;
             let _serial = app.town_lock(id);
-            ok(app.hosts.open(&app.storage, id)?)
+            ok(app.hosts.open(&app.storage, id, &user.id)?)
         }
         (false, "close") => {
             let lease = body(req)?["lease"].as_str().map(str::to_owned);

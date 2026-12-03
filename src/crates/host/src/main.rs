@@ -252,6 +252,7 @@ fn build_runtime(
         tape: Default::default(),
         reels,
         watchers: Default::default(),
+        connection_players: std::collections::BTreeMap::new(),
     })
 }
 
@@ -298,6 +299,7 @@ fn serve(mut runtime: Runtime, args: &Args, map_hash: String) -> Result<(), Host
         args.port,
         greeting,
         args.connection_token.clone(),
+        args.player_token_key.clone(),
         runtime.tape.clone(),
     )?;
     runtime.resume_recording();

@@ -392,7 +392,11 @@ impl Runtime {
                 "请先交还当前控制目标；一个页面一次只控制一位",
             ));
         }
-        let owner = format!("c{connection}");
+        let owner = self
+            .connection_players
+            .get(&connection)
+            .cloned()
+            .unwrap_or_else(|| format!("c{connection}"));
         self.world.possess_by(resident, &owner)?;
         self.driver
             .runtime

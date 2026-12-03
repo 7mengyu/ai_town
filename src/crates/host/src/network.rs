@@ -38,6 +38,8 @@ pub(crate) struct Peer {
     socket: TcpStream,
     /// 还没交给模拟循环的方向输入和到达的时刻，按先后排：化身按到达时刻换方向（见 avatar/tick.rs）。
     inputs: Vec<(Instant, ClientMsg)>,
+    /// 玩家 token 验证通过时的玩家 ID；未验证时为空。
+    pub(crate) player: Option<String>,
 }
 
 impl Peer {
@@ -69,6 +71,8 @@ pub(crate) enum NetworkEvent {
     Command {
         connection: u64,
         message: Box<ClientMsg>,
+        /// 玩家 token 验证通过时的玩家 ID；未验证时为空。
+        player: Option<String>,
     },
     Disconnected(u64),
 }
@@ -104,6 +108,7 @@ pub(crate) fn listen(
     port: u16,
     greeting: Option<String>,
     token: Option<String>,
+    player_token_key: Option<String>,
     tape: Tape,
 ) -> Result<(Clients, Receiver<NetworkEvent>, u16), HostError> {
     let peers: Peers = Arc::new(Mutex::new(BTreeMap::new()));
@@ -116,17 +121,22 @@ pub(crate) fn listen(
         .port();
     println!("[host] ws://127.0.0.1:{actual_port}/");
     let accepted = peers.clone();
-    let welcome = Arc::new((token, greeting));
+    let welcome = Arc::new((token, greeting, player_token_key));
     thread::spawn(move || {
         for (id, stream) in (1..).zip(listener.incoming().flatten()) {
             let (welcome, peers, to_sim) = (welcome.clone(), accepted.clone(), to_sim.clone());
             // 从握手起，每条连接都在自己的线程里：握手慢的客户端只占着自己，不挡住后面来的连接。
             let spawned = thread::Builder::new().spawn(move || {
-                let (token, greeting) = &*welcome;
+                let (token, greeting, player_token_key) = &*welcome;
                 let Ok(socket) = stream.try_clone() else {
                     return;
                 };
-                let Some(ws) = handshake(stream, token.as_deref(), greeting.as_deref()) else {
+                let Some((ws, player)) = handshake(
+                    stream,
+                    token.as_deref(),
+                    player_token_key.as_deref(),
+                    greeting.as_deref(),
+                ) else {
                     return;
                 };
                 let (tx, rx) = sync_channel::<String>(OUTBOUND_QUEUE);
@@ -136,9 +146,10 @@ pub(crate) fn listen(
                         sender: tx,
                         socket,
                         inputs: Vec::new(),
+                        player: player.clone(),
                     },
                 );
-                serve_connection(ws, rx, to_sim.clone(), id, &peers);
+                serve_connection(ws, rx, to_sim.clone(), id, player, &peers);
                 peers.lock().unwrap().remove(&id);
                 let _ = to_sim.send(NetworkEvent::Disconnected(id));
             });
@@ -150,24 +161,45 @@ pub(crate) fn listen(
     Ok((Clients { peers, tape }, from_net, actual_port))
 }
 
-/// 握手：校验会话标识，成功后先发世界身份。任何一步失败都丢弃这条连接。
+/// 握手：校验会话标识与玩家 token，成功后先发世界身份。任何一步失败都丢弃这条连接。
 /// 握手请求照 HANDSHAKE_WAIT 等；握完把读等待换成 READ_WAIT，再交给 serve_connection。
+/// 返回 (WebSocket, 玩家 ID)。玩家 token 验证通过时返回玩家 ID，否则为 None。
 fn handshake(
     stream: TcpStream,
     token: Option<&str>,
+    player_token_key: Option<&str>,
     greeting: Option<&str>,
-) -> Option<WebSocket<TcpStream>> {
+) -> Option<(WebSocket<TcpStream>, Option<String>)> {
     stream.set_nodelay(true).ok();
     stream.set_read_timeout(Some(HANDSHAKE_WAIT)).ok();
     stream.set_write_timeout(Some(WRITE_TIMEOUT)).ok();
     let expected = token.map(|t| format!("session={t}"));
+    let key = player_token_key.map(str::to_owned);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut player_id: Option<String> = None;
     let mut ws = tungstenite::accept_hdr(stream, |request: &Request, response: Response| {
+        let query = request.uri().query().unwrap_or("");
+        // Check player token first (takes precedence)
+        if let Some(player_value) = query.split('&').find_map(|p| p.strip_prefix("player=")) {
+            if let Some(ref k) = key {
+                if let Some(id) = host::player_token::verify(k, player_value, now) {
+                    player_id = Some(id);
+                    return Ok(response);
+                }
+            }
+            // Player token provided but invalid or no key configured
+            return Err(tungstenite::http::Response::builder()
+                .status(403)
+                .body(Some("世界连接已失效，请从小镇列表重新进入".into()))
+                .unwrap());
+        }
+        // Fall back to session token compat
         let valid = match &expected {
             None => true,
-            Some(expected) => request
-                .uri()
-                .query()
-                .is_some_and(|q| q.split('&').any(|part| part == expected)),
+            Some(expected) => query.split('&').any(|part| part == expected),
         };
         if valid {
             Ok(response)
@@ -186,7 +218,7 @@ fn handshake(
             return None;
         }
     }
-    Some(ws)
+    Some((ws, player_id))
 }
 
 /// 一条连接：把广播队列全部发出，再读一条客户端命令（超时即过），直到任一方向断开。
@@ -195,6 +227,7 @@ fn serve_connection(
     rx: Receiver<String>,
     to_sim: SyncSender<NetworkEvent>,
     connection: u64,
+    player: Option<String>,
     peers: &Peers,
 ) {
     loop {
@@ -225,6 +258,7 @@ fn serve_connection(
                     match to_sim.try_send(NetworkEvent::Command {
                         connection,
                         message: Box::new(msg),
+                        player: player.clone(),
                     }) {
                         Ok(()) => {}
                         Err(TrySendError::Full(_)) => {

@@ -478,3 +478,84 @@ fn admin_password_follows_environment_on_restart() {
     drop(second);
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// T2.4: /api/towns/<id>/open requires login (returns 401 for unauthenticated).
+#[test]
+fn open_requires_login() {
+    use common::SECRET;
+
+    let manager = admin_manager("open-auth");
+
+    // Admin login to create a registration code
+    let (status, body, admin_cookie) = login(&manager, ADMIN, ADMIN_PASS);
+    assert_eq!(status, 200, "{body}");
+    let admin_cookie = admin_cookie.expect("admin login should return cookie");
+
+    // Create a registration code
+    let (status, body) = call(
+        &manager,
+        "POST",
+        "/api/admin/codes",
+        &json!({}),
+        Some(&admin_cookie),
+    );
+    assert_eq!(status, 200, "{body}");
+    let code = body["code"].as_str().unwrap().to_owned();
+
+    // Register a player
+    let (status, body, player_cookie) = register(&manager, &code, "opentester", "test-pass-123");
+    assert_eq!(status, 200, "{body}");
+    let player_cookie = player_cookie.expect("player registration should return cookie");
+
+    // POST to /api/towns/<id>/open needs both town_session and town_user cookies.
+    // Without town_user: should get 401 (it passes session check first, then auth).
+    let session_cookie = format!("town_session={SECRET}");
+    let (status, body) = town_call(
+        &manager,
+        "POST",
+        "/api/towns/default-town/open",
+        &json!({}),
+        Some(&session_cookie),
+        None,
+    );
+    assert_eq!(
+        status, 401,
+        "unauthenticated open should return 401: {body}"
+    );
+    assert!(body["error"].as_str().is_some_and(|e| !e.is_empty()));
+
+    // With both cookies: should not get 401 (may get other error since host binary can't start)
+    let (status, _body) = town_call(
+        &manager,
+        "POST",
+        "/api/towns/default-town/open",
+        &json!({}),
+        Some(&session_cookie),
+        Some(&player_cookie),
+    );
+    assert_ne!(status, 401, "authenticated open should not return 401");
+}
+
+/// Call /api/towns/ with both session and user cookies.
+fn town_call(
+    manager: &Manager,
+    method: &str,
+    path: &str,
+    body: &Value,
+    session_cookie: Option<&str>,
+    user_cookie: Option<&str>,
+) -> (u16, Value) {
+    let mut cookies = String::new();
+    if let Some(s) = session_cookie {
+        cookies.push_str(&format!("Cookie: {s}\r\n"));
+    }
+    if let Some(u) = user_cookie {
+        cookies.push_str(&format!("Cookie: town_user={u}\r\n"));
+    }
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Town-Client: 1\r\n\
+         Content-Type: application/json\r\n{cookies}",
+    );
+    let (status, response) = manager.request(&head, &body.to_string());
+    (status, body_of(&response))
+}

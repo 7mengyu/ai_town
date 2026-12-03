@@ -32,6 +32,8 @@ pub(crate) struct Args {
     pub stop_on_stdin_close: bool,
     /// 周期存盘隔多久一次；缺省用存档的 `AUTOSAVE_INTERVAL`。
     pub autosave: Option<Duration>,
+    /// HMAC 签名密钥，用于校验玩家 token（`?player=` 查询参数）。不提供时只认 session 或匿名。
+    pub player_token_key: Option<String>,
 }
 
 impl Args {
@@ -52,6 +54,7 @@ impl Args {
             shutdown_token: None,
             stop_on_stdin_close: false,
             autosave: None,
+            player_token_key: None,
         };
         let mut save_enabled = true;
         let mut mock_delay = Duration::from_secs(3);
@@ -68,6 +71,7 @@ impl Args {
                 "--ready-file" => a.ready_file = Some(PathBuf::from(value()?)),
                 "--connection-token" => a.connection_token = Some(value()?),
                 "--shutdown-token" => a.shutdown_token = Some(value()?),
+                "--player-token-key" => a.player_token_key = Some(value()?),
                 "--port" => a.port = parse_number(&arg, &value()?)?,
                 "--speed" => {
                     let speed: f64 = parse_number(&arg, &value()?)?;

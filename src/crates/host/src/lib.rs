@@ -27,3 +27,4 @@ pub mod world_settings;
 pub use error::HostError;
 
 pub mod maps;
+pub mod player_token;

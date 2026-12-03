@@ -256,6 +256,7 @@ fn serve(options: Options, storage: Storage) -> Result<(), String> {
         config.clone(),
         options.max_running,
         options.mock_llm,
+        token(),
     );
     let listener = bind(options.port)?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
