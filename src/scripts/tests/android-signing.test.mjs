@@ -82,7 +82,11 @@ test('debug skips signing; first release privately creates a reusable signing id
     properties,
     `storeFile=release.jks\nstorePassword=${PASSWORD}\nkeyAlias=aitown\nkeyPassword=${PASSWORD}\n`
   )
-  assert.equal(fs.statSync(path.join(android, 'keystore.properties')).mode & 0o777, 0o600)
+  // Windows 没有 POSIX 权限位，Node 对普通文件报 0o666，权限由目录 ACL 控制；
+  // 这里只在本机支持 POSIX mode 的系统上校验 0o600。
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(path.join(android, 'keystore.properties')).mode & 0o777, 0o600)
+  }
   assertNoPassword(first)
   const invocation = JSON.parse(read('invocation.json'))
   assert.equal(JSON.stringify(invocation).includes(PASSWORD), false, 'no password in argv')
