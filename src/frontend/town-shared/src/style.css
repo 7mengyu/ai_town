@@ -112,7 +112,7 @@ select {
 .page-topbar > .spacer {
   flex: 1;
 }
-/* 村民、消耗、书与公告页的正文：可滚动，内容居中，最宽 1200 像素 */
+/* 村民、角色、消耗、书与公告页的正文：可滚动，内容居中，最宽 1200 像素 */
 #residents-page,
 #characters-page,
 #usage-page,
@@ -121,6 +121,9 @@ select {
   min-width: 0;
   overflow-y: auto;
   padding: 16px max(24px, calc((100% - 1200px) / 2)) 32px;
+}
+#characters-page {
+  overflow-wrap: anywhere;
 }
 /* 面板内的小节标题 */
 .section-caption {

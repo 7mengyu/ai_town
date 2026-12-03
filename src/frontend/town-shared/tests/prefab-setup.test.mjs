@@ -23,7 +23,7 @@ async function until(predicate, description) {
 }
 
 // 只替换浏览器 DOM/画像，不替换开局、世界设定、选择控件或任何持久化规则。
-function browserDom() {
+function browserDom(fetch) {
   class Element {
     children = []
     attributes = new Map()
@@ -125,6 +125,7 @@ function browserDom() {
     const scope = {
       exports,
       document,
+      fetch,
       AbortController,
       Option: Element,
       window: {
@@ -177,6 +178,30 @@ function browserDom() {
   }
   return { body, document, load, timers }
 }
+
+test('多人角色页在地图与角色选择间切换', () => {
+  const { body, document, load } = browserDom(async () =>
+    Response.json({ binding: null, templates: [] })
+  )
+  for (const id of ['obs-view', 'characters-view', 'characters-page', 'characters-back']) {
+    const element = document.createElement(id === 'characters-back' ? 'button' : 'div')
+    element.id = id
+    body.append(element)
+  }
+  const map = document.getElementById('obs-view')
+  const view = document.getElementById('characters-view')
+  const characters = load('characters/panel.ts').initCharactersPanel({
+    town: 'test-town',
+    avatar: { resident: () => null },
+  })
+  characters.open()
+  assert.equal(view.hidden, false)
+  assert.equal(map.hidden, true)
+
+  document.getElementById('characters-back').onclick?.()
+  assert.equal(view.hidden, true)
+  assert.equal(map.hidden, false)
+})
 
 function page(
   prefab,

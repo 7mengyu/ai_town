@@ -46,7 +46,8 @@ async function charactersRequest<T>(path: string, body?: unknown): Promise<T> {
 export function initCharactersPanel(deps: CharactersDeps) {
   const view = $('characters-view')
   const page = $('characters-page')
-  const lifecycle = observationPage(view, $('obs-view'), () => void load(), null, true)
+  const lifecycle = observationPage(view, $('obs-view'), () => void load(), null)
+  $('characters-back').onclick = close
   let binding: CharacterBinding | null = null
   let previous: CharacterBinding | null = null
   let templates: PlayerTemplate[] = []

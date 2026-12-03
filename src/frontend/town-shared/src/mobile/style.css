@@ -634,9 +634,13 @@ html[data-empty-town] .mobile-dock [data-dock='residents'] {
   min-width: 0;
   overflow: hidden;
 }
-/* 名字下面一行放不下就省略，不压到旁边的按钮 */
+/* 姓名和下方一行放不下时省略，给右侧按钮留出空间。 */
 [data-input='touch'] .avatar-me > div {
   min-width: 0;
+}
+[data-input='touch'] .avatar-me b {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 [data-input='touch'] .avatar-me small {
   max-width: none;
