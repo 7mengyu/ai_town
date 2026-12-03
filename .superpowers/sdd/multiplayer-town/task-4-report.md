@@ -42,3 +42,13 @@ Windows Chrome 158.0.8127.37，通过仓库的 `scripts/replay/chrome.mjs` 调�
 - 实现与计划提交 `87c1a834c62fc7b4611006e68f6d4c429e941efc`「修复手机端角色页和触屏控制条」。
 - 阶段 2/3/4 的真实用户联合手工验收尚未进行。此次只用一个 Chrome 手机视口，未运行 Android 真机或真实多人并发验收。T4.5 留待最后讨论。
 - 本任务仅改前端，沿用 T4.3 的后端验证。账户撤销后的 401/403 重连提示仍由最终只读核对处理。
+
+## 初审修复第 1 轮
+
+基线 `2cf211f070ba480dd8ed9ccafb88e90440f053af`。角色页在成功建角并接管时通过已有 `close()` 完成返回。玩家先手动返回、再进入消耗等整页时，旧回执也会走到该函数，把地图恢复到新整页前面。`frontend/town-shared/src/characters/panel.ts` 复用 `lifecycle.isOpen()`，仅在当前角色页尚打开时执行关闭。角色绑定和接管结果仍按原流程处理。
+
+- **RED。** 从 `src/` 运行 `node --test --test-name-pattern='迟到的接管回执保留当前页面' frontend/town-shared/tests/prefab-setup.test.mjs`，退出 1，0 项通过、1 项失败。复用现有 DOM 夹具和 HTTP 测试响应，先确认普通返回恢复地图，再点「新建角色」，挂起接管回执，返回地图并通过共用生命周期模拟打开消耗页。成功回执到达后，最终地图隐藏断言为 `false !== true`。
+- **GREEN。** 同一命令退出 0，1 项通过。普通返回仍恢复地图，新角色绑定及「交还 AI」操作仍正确显示，消耗页保持可见且地图保持隐藏。
+- **完整验证。** `corepack pnpm typecheck`、`corepack pnpm build` 均退出 0，保留已有 Vite 分块体积提示。首轮将构建和 `corepack pnpm test` 并行启动，`scripts/tests/readonly.test.mjs` 在 `dist/game.html` 重建期间报「前端还没有构建」，63 项通过、1 项失败、2 项跳过。构建结束后用本机回环权限顺序重跑 `corepack pnpm test`，退出 0，64 项通过、0 项失败、2 项按原 Windows 条件跳过。两份变更文件的 Prettier 检查和 `git diff --check` 通过。
+- **修复提交。** `1a3fec29ca3b500929ebeaf1364ccbb86e0bc4ba`「防止迟到的角色回执抢占当前页面」。
+- **范围。** 沿用本任务已有 Chrome 375 × 667 自测截图。迟到回执的改动由上述组件回归覆盖，Rust 和整套 Chrome 自测未重复运行。真实设备和多会话仍按计划联合验收。
