@@ -38,6 +38,9 @@ const alive = (pid) => {
     return false
   }
 }
+// 同一世界进程的地址保持可用，每次打开会重新签发玩家 token。
+const endpointHost = (endpoint) => new URL(endpoint).host
+
 test('saved towns open in isolated worlds, come back after a restart, and are deleted only with their world closed', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'town-manager-test-'))
   let m
@@ -85,7 +88,7 @@ test('saved towns open in isolated worlds, come back after a restart, and are de
     assert.equal(saved.id, repeated.id)
     assert.equal(saved.mapHash, document.content_hash)
     const [a, aa] = await Promise.all([api(`/${saved.id}/open`, {}), api(`/${saved.id}/open`, {})])
-    assert.equal(a.endpoint, aa.endpoint)
+    assert.equal(endpointHost(a.endpoint), endpointHost(aa.endpoint))
     // 进镇时带着一句话建镇的世界观建议
     assert.equal(a.creation.worldview, '这里的人想靠海吃饭。')
     assert.equal((await api('')).towns.find((town) => town.id === a.id).running, true)
@@ -387,9 +390,7 @@ test('safe close: failed saves preserve the same live world, block switching, an
     assert.equal(towns.find((t) => t.id === 'spring-valley').running, false)
     assert.equal(alive(pid), true)
     const reopened = await m.api('/default-town/open', { automatic: true })
-    // 同一个世界进程：玩家 token 每次打开都会重新签发，比较主机与端口
-    const target = (endpoint) => new URL(endpoint).host
-    assert.equal(target(reopened.endpoint), target(town.endpoint))
+    assert.equal(endpointHost(reopened.endpoint), endpointHost(town.endpoint))
     assert.equal(reopened.worldId, town.worldId)
     const after = await roster(town)
     assert(after.sim_minutes > before.sim_minutes)

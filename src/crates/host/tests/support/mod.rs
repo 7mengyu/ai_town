@@ -374,7 +374,7 @@ pub fn connect_player(ws: &WebSocket<TcpStream>, key: &str, player: &str) -> Web
         .unwrap()
         .as_secs()
         + 3600;
-    let token = host::player_token::sign(key, player, expires).unwrap();
+    let token = host::player_token::sign(key, player, player, expires).unwrap();
     tungstenite::client(format!("ws://{address}/?player={token}"), stream)
         .unwrap()
         .0

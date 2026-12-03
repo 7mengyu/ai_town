@@ -34,7 +34,7 @@ pub(super) enum AvatarFailure {
     /// 附身的村民还没走到。
     Busy(&'static str),
     /// 另一个页面正在控制。
-    Occupied(&'static str),
+    Occupied(String),
     /// 内核规则不允许。
     World(KernelError),
     /// 村民会话交接失败。
@@ -67,12 +67,10 @@ impl fmt::Display for AvatarFailure {
             Self::SequenceConflict => f.write_str("操作编号已用于其他内容"),
             Self::SaveNotRecovered => f.write_str("保存尚未恢复，请稍后重试"),
             Self::Paused => f.write_str("世界已暂停，请先继续运行"),
-            Self::ControlLost(message) | Self::Busy(message) | Self::Occupied(message) => {
-                f.write_str(message)
-            }
+            Self::ControlLost(message) | Self::Busy(message) => f.write_str(message),
+            Self::Occupied(message) | Self::Rejected(message) => f.write_str(message),
             Self::World(error) => write!(f, "{error}"),
             Self::Agent(error) => write!(f, "{error}"),
-            Self::Rejected(message) => f.write_str(message),
         }
     }
 }
@@ -369,7 +367,7 @@ impl Runtime {
             return if holder == connection {
                 Ok(())
             } else {
-                Err(AvatarFailure::Occupied("化身正在另一页面使用"))
+                Err(AvatarFailure::Occupied("化身正在另一页面使用".into()))
             };
         }
         self.world.avatar_enter(name, appearance.clone())?;
@@ -384,18 +382,27 @@ impl Runtime {
             return if holder == connection {
                 Ok(())
             } else {
-                Err(AvatarFailure::Occupied("该村民正被另一个页面控制"))
+                let controller = self.connection_players.get(&holder).filter(|_| {
+                    self.avatar_control
+                        .get(holder)
+                        .is_some_and(|control| control.lease.online())
+                });
+                let message = controller.map_or_else(
+                    || "该村民正被另一个页面控制".into(),
+                    |player| format!("该村民正由 {} 控制", player.nickname),
+                );
+                Err(AvatarFailure::Occupied(message))
             };
         }
         if self.avatar_control.get(connection).is_some() {
             return Err(AvatarFailure::Occupied(
-                "请先交还当前控制目标；一个页面一次只控制一位",
+                "请先交还当前控制目标；一个页面一次只控制一位".into(),
             ));
         }
         let owner = self
             .connection_players
             .get(&connection)
-            .cloned()
+            .map(|player| player.id.clone())
             .unwrap_or_else(|| format!("c{connection}"));
         // 一个玩家身份同时只能控制一位居民：另一个页面（包括断线恢复窗口里的）已经
         // 控制着同一玩家的角色时不再放行；不自动交还那一页，由玩家自己决定。
@@ -405,7 +412,7 @@ impl Runtime {
             }
             if self.world.controller_of(&control.actor) == Some(owner.as_str()) {
                 return Err(AvatarFailure::Occupied(
-                    "你已在另一个页面控制着一位角色，请先交还或等待重连窗口结束",
+                    "你已在另一个页面控制着一位角色，请先交还或等待重连窗口结束".into(),
                 ));
             }
         }
@@ -442,7 +449,7 @@ impl Runtime {
             self.connection_players.get(&connection),
             self.world.controller_of(&actor),
         ) {
-            if owner != player.as_str() {
+            if owner != player.id {
                 return Err(AvatarFailure::ControlLost("控制已丢失，请重新附身"));
             }
         }

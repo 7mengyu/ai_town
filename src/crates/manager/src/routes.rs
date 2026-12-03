@@ -291,7 +291,7 @@ fn api(app: &App, req: &Request, rest: &str, get: bool) -> Result<Response, ApiE
             ok(app.hosts.open(
                 &app.storage,
                 id,
-                &user.id,
+                &user,
                 req.header("host").unwrap_or_default(),
             )?)
         }

@@ -429,6 +429,12 @@ pub fn server_samples() -> Vec<ServerMsg> {
             map_hash: "abc".into(),
             multiplayer: true,
         },
+        ServerMsg::Players {
+            players: vec![PlayerView {
+                nickname: "玩家_甲".into(),
+                character_name: "阿甲".into(),
+            }],
+        },
         ServerMsg::AvatarState {
             state: AvatarSession {
                 view: AvatarSight::Own(AvatarView::Unsupported { supported: false }),
@@ -1740,6 +1746,7 @@ pub fn client_samples() -> Vec<ClientMsg> {
             kind: Some(WeatherKind::Rain),
         },
         ClientMsg::GetWorldSettings,
+        ClientMsg::GetPlayers,
         ClientMsg::BeginPrefabSetup {
             request_id: "setup".into(),
             world_id: "w1".into(),

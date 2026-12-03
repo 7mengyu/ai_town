@@ -1,6 +1,6 @@
 // 外壳与各面板之间的统一接口：面板先登记，外壳再按登记顺序把消息和事件逐个交给它们。
 import type { ResidentEntry } from '../gameMap'
-import type { ServerMsg } from '../protocol'
+import type { PlayerView, ServerMsg } from '../protocol'
 
 export type RosterMsg = Extract<ServerMsg, { type: 'roster' }>
 
@@ -16,6 +16,16 @@ export function rosterFrame(msg: RosterMsg): RosterFrame {
     l.members.map((member) => ({ locale: l.locale, member }))
   )
   return { msg, entries, residents: entries.filter((e) => e.member.kind !== 'avatar') }
+}
+
+/** 管理服务的昵称唯一，面板仅整理服务端给出的条目。 */
+export function playerRows(players: readonly PlayerView[]): PlayerView[] {
+  const seen = new Set<string>()
+  return players.filter(({ nickname, character_name }) => {
+    if (!nickname || !character_name || seen.has(nickname)) return false
+    seen.add(nickname)
+    return true
+  })
 }
 
 /**

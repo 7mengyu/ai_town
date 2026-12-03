@@ -149,6 +149,26 @@ fn start_does_not_force_a_paused_world() {
 }
 
 #[test]
+fn first_open_and_reopen_include_the_authenticated_player_nickname() {
+    let mut env = admin_env().to_vec();
+    env.push(("TOWN_BIND", "127.0.0.1"));
+    let manager = Manager::start_env_host("player-nickname", json!({}), &env, Some(fake_host()));
+    let user = login(&manager);
+    let host = format!("127.0.0.1:{}", manager.port);
+    for _ in 0..2 {
+        let (status, body) = open(&manager, &user, &host);
+        assert_eq!(status, 200, "{body}");
+        let endpoint = body["endpoint"].as_str().unwrap();
+        let (_, token) = endpoint.split_once("?player=").expect("有玩家令牌");
+        assert_eq!(
+            token.split('.').nth(1),
+            Some("61646d696e"),
+            "认证账号 admin 的昵称应出现在令牌声明中",
+        );
+    }
+}
+
+#[test]
 fn bind_address_is_configurable_and_reaches_towns_api() {
     let mut env = admin_env().to_vec();
     env.push(("TOWN_BIND", "0.0.0.0"));

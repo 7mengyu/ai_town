@@ -44,6 +44,39 @@
   position: static;
   max-width: 100%;
 }
+.hud-players {
+  max-width: min(16rem, 100%);
+  border: 1px solid var(--hud-line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--hud-shadow);
+  font-size: 13px;
+  pointer-events: auto;
+}
+.hud-players > summary {
+  padding: 7px 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.hud-players > ul {
+  max-height: min(14rem, 38dvh);
+  margin: 0;
+  padding: 0 10px 6px;
+  list-style: none;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  touch-action: pan-y;
+}
+.hud-players li {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 4px 0;
+  border-top: 1px solid var(--hud-line);
+}
+.hud-players li span {
+  color: var(--text-2);
+}
 /* 时钟牌：天气、时间、第几天和小镇名 */
 .hud-clock {
   display: flex;
@@ -186,8 +219,12 @@ html:not([data-layout='compact']) .prop-card.ui-float {
 html:not([data-input='touch']) :is(.avatar-return, .avatar-panel) {
   top: 86px;
 }
-/* 触屏的化身操作条贴在地图顶上：左上那一列和菜单钮先收起，交还控制后再出来 */
-[data-input='touch'].avatar-controlling :is(.hud-left, .hud-menu-button) {
+/* 触屏控制角色时，玩家列表让到顶部操作条下面，其余左上角控件随菜单一同收起。 */
+[data-input='touch'].avatar-controlling .hud-left {
+  top: 64px;
+}
+[data-input='touch'].avatar-controlling .hud-left > :not(.hud-players),
+[data-input='touch'].avatar-controlling .hud-menu-button {
   display: none;
 }
 /* 平板（宽屏 + 触屏）：右上角的两个圆钮让到菜单钮下面 */

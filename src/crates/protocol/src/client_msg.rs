@@ -80,6 +80,7 @@ pub enum ClientMsg {
         offset: usize,
     },
     GetWorldSettings,
+    GetPlayers,
     BeginPrefabSetup {
         request_id: String,
         world_id: String,
@@ -442,6 +443,7 @@ impl ClientMsg {
             JoinResident { op_id, .. } | GetResidentJoinResult { op_id, .. } => Some(op_id),
             AvatarInput { .. }
             | GetWorldSettings
+            | GetPlayers
             | GetRecordings
             | GetProps
             | GetModelConfig

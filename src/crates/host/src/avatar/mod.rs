@@ -13,10 +13,10 @@ use crate::{
 use command::{AvatarFailure, AvatarRequest};
 use kernel::KernelError;
 use lease::Lease;
-use protocol::{ClientMsg, ServerMsg};
+use protocol::{ClientMsg, PlayerView, ServerMsg};
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
 
@@ -161,10 +161,8 @@ impl Runtime {
                 player,
                 trusted,
             } => {
-                if let Some(ref p) = player {
-                    self.connection_players
-                        .entry(connection)
-                        .or_insert_with(|| p.clone());
+                if let Some(player) = player {
+                    self.connection_players.entry(connection).or_insert(player);
                 }
                 match *message {
                     ClientMsg::Avatar {
@@ -191,6 +189,28 @@ impl Runtime {
                 }
             }
         }
+    }
+
+    pub(crate) fn players_view(&self) -> Vec<PlayerView> {
+        let mut seen = BTreeSet::new();
+        let mut players: Vec<_> = self
+            .avatar_control
+            .online()
+            .into_iter()
+            .filter_map(|(connection, actor)| {
+                let player = self.connection_players.get(&connection)?;
+                let actor = self.world.actor(&actor)?;
+                if !actor.present() || !actor.player_controlled() || actor.needs.body.dead {
+                    return None;
+                }
+                seen.insert(&player.id).then(|| PlayerView {
+                    nickname: player.nickname.clone(),
+                    character_name: actor.name.clone(),
+                })
+            })
+            .collect();
+        players.sort_by(|a, b| a.nickname.cmp(&b.nickname));
+        players
     }
 
     /// 命令或输入带的控制代次必须是这个连接当前在线的租约。

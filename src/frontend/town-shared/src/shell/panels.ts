@@ -39,6 +39,7 @@ import { createWeatherPanel } from '../weather/panel'
 import { createWorldSettings } from '../worldSettings'
 import { rememberPopulation } from '../portraits'
 import { createPanelRegistry, rosterFrame, type RosterMsg, type ShellPanel } from './panel'
+import { createPlayersPanel } from './players'
 import { createSettingsSession, type SettingsSession } from './settingsSession'
 import { installBackToMaps, installSpeedBar, topbarPanel, type SpeedBar } from './topbar'
 
@@ -509,6 +510,7 @@ interface RegisteredParts {
   infoPanel: ReturnType<typeof initInfoPanel>
   strip: ReturnType<typeof createResidentStrip>
   residents: ReturnType<typeof initResidentsPage>
+  multiplayer: boolean
   characters: ReturnType<typeof initCharactersPanel>
   usage: ReturnType<typeof initUsage>
   books: ReturnType<typeof initBooks>
@@ -620,6 +622,7 @@ function register(input: ShellInputs, p: RegisteredParts) {
     p.infoPanel,
     // 排在信息栏后面：第一份名册替玩家选中的人，头像条同一拍就高亮
     p.strip,
+    p.multiplayer && !input.replay ? createPlayersPanel($('hud-left'), send) : null,
     p.residents,
     p.characters.panel,
     p.usage,

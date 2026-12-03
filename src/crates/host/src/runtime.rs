@@ -11,11 +11,12 @@ use crate::{
 };
 use agent::AgentError;
 use host::{
-    library::Library, population::Population, tasks::TaskPool, world_settings::valid_speed,
-    HostError,
+    library::Library, player_token::PlayerIdentity, population::Population, tasks::TaskPool,
+    world_settings::valid_speed, HostError,
 };
 use kernel::World;
-use protocol::{Alert, ClientMsg, ContentCommand, EventInfo, ServerMsg, WeatherCode};
+use protocol::{Alert, ClientMsg, ContentCommand, EventInfo, PlayerView, ServerMsg, WeatherCode};
+use std::collections::BTreeMap;
 
 pub(crate) struct Runtime {
     /// 建新世界的地图数据与规则；重置时用它再建一次。
@@ -44,8 +45,10 @@ pub(crate) struct Runtime {
     pub reels: Option<crate::recording_commands::ReelSource>,
     /// 各连接在看哪位村民的角色卡细节（见 resident_detail.rs）
     pub watchers: crate::resident_detail::Watchers,
-    /// 连接编号 -> 玩家 ID（由 player token 握手时绑定）
-    pub(crate) connection_players: std::collections::BTreeMap<u64, String>,
+    /// 连接编号 -> 玩家身份（由 player token 握手时绑定）
+    pub(crate) connection_players: BTreeMap<u64, PlayerIdentity>,
+    /// 上次广播的在线玩家，名单变化时才推送。
+    pub(crate) published_players: Vec<PlayerView>,
     /// 多人联机：host 配了玩家 token 密钥；玩家连接不能直接改角色库或新建居民
     pub multiplayer: bool,
 }
@@ -296,6 +299,7 @@ impl Runtime {
             | ClientMsg::AvatarInput { .. }
             | ClientMsg::GetChatHistory { .. }
             | ClientMsg::GetWorldSettings
+            | ClientMsg::GetPlayers
             | ClientMsg::GetRecordings
             | ClientMsg::GetProps
             | ClientMsg::ValidateProp { .. }
@@ -354,6 +358,9 @@ impl Runtime {
                 Outcome::reply(error_msg("化身命令走专门的入口".into()))
             }
             GetWorldSettings => Outcome::reply(self.world_settings_msg()),
+            GetPlayers => Outcome::reply(ServerMsg::Players {
+                players: self.players_view(),
+            }),
             BeginPrefabSetup {
                 request_id,
                 setup_id,
@@ -714,6 +721,13 @@ impl Runtime {
         broadcast_roster(clients, &self.avatar_control, &self.roster());
         self.publish_details(clients);
         self.avatar_publish(clients);
+        if self.multiplayer {
+            let players = self.players_view();
+            if players != self.published_players {
+                self.published_players.clone_from(&players);
+                broadcast(clients, &ServerMsg::Players { players });
+            }
+        }
         self.report_tape(clients);
     }
 
@@ -892,6 +906,7 @@ fn world_id_of(msg: &ClientMsg) -> Option<&str> {
         | ClientMsg::GetResidentStatus { .. } => None,
         ClientMsg::GetChatHistory { .. }
         | ClientMsg::GetWorldSettings
+        | ClientMsg::GetPlayers
         | ClientMsg::GetRecordings
         | ClientMsg::GetProps
         | ClientMsg::ValidateProp { .. }
@@ -943,6 +958,7 @@ fn requires_ready(msg: &ClientMsg) -> bool {
         | ClientMsg::AvatarInput { .. }
         | ClientMsg::GetChatHistory { .. }
         | ClientMsg::GetWorldSettings
+        | ClientMsg::GetPlayers
         | ClientMsg::BeginPrefabSetup { .. }
         | ClientMsg::AdvancePrefabSetup { .. }
         | ClientMsg::SetWorldview { .. }

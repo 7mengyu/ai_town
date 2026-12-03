@@ -41,6 +41,7 @@ fn snake_case(name: &str) -> String {
 fn server_variants() -> Vec<String> {
     variants!(ServerMsg {
         WorldIdentity,
+        Players,
         WeatherSaved,
         AvatarState,
         AvatarResult,
@@ -91,6 +92,7 @@ fn client_variants() -> Vec<String> {
         AvatarInput,
         GetChatHistory,
         GetWorldSettings,
+        GetPlayers,
         BeginPrefabSetup,
         AdvancePrefabSetup,
         SetWorldview,

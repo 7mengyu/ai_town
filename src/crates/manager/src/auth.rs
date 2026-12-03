@@ -108,7 +108,7 @@ fn usable_admins(users: &[User]) -> usize {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct User {
     pub id: String,
-    nickname: String,
+    pub(crate) nickname: String,
     password_hash: String,
     salt: String,
     pub admin: bool,

@@ -55,6 +55,13 @@ pub struct AgentTraceView {
     pub keep_bytes: u64,
 }
 
+/// 公开给世界内连接的在线玩家与所控角色。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PlayerView {
+    pub nickname: String,
+    pub character_name: String,
+}
+
 /// host 只发送、不解析这些消息，所以只实现 Serialize。
 /// 改成结构体之前由 `serde_json::json!` 拼出的几个字段经 `crate::sorted` 输出，键按字母序，线上 JSON 不变。
 #[derive(Debug, Clone, Serialize)]
@@ -66,6 +73,9 @@ pub enum ServerMsg {
         map_hash: String,
         /// 多人联机：host 配了玩家 token 密钥，玩家连接带身份；新建角色走管理服务。
         multiplayer: bool,
+    },
+    Players {
+        players: Vec<PlayerView>,
     },
     AvatarState {
         #[serde(serialize_with = "crate::sorted")]
@@ -221,7 +231,9 @@ pub enum ServerMsg {
         message: String,
     },
     /// 世界已重置：人口与历史清空，回到第一天并暂停；村民库保留
-    WorldReset { clock: String },
+    WorldReset {
+        clock: String,
+    },
     /// 这个小镇录下的几卷（新的在前）与正在录的那一卷的编号（没在录时省略）。
     /// 查询时只回给发出者；开始录、停下、删掉一卷时广播。
     Recordings {
@@ -253,9 +265,13 @@ pub enum ServerMsg {
         usage: AgentUsage,
     },
     /// Agent 轨迹日志的开关和这个小镇的日志用了多少（设定中心「日志」页用）
-    AgentTrace { state: AgentTraceView },
+    AgentTrace {
+        state: AgentTraceView,
+    },
     /// 当前人口：世界标识、人口版本、居民登记与住宅占用
-    Population { population: PopulationView },
+    Population {
+        population: PopulationView,
+    },
     /// 已入住居民外观的保存结果；总是带当前人口，前端可据此处理版本冲突。
     ResidentAppearanceSaved {
         request_id: String,
@@ -306,9 +322,13 @@ pub enum ServerMsg {
         template: Option<ResidentTemplate>,
     },
     /// 加入预览：只校验，不占房
-    JoinPreview { preview: JoinPreview },
+    JoinPreview {
+        preview: JoinPreview,
+    },
     /// 只在保存成功后广播：新人已在名册里
-    ResidentJoined { outcome: JoinOutcome },
+    ResidentJoined {
+        outcome: JoinOutcome,
+    },
     /// 加入命令失败或按操作编号查询的结果；outcome 为空表示该操作从未提交
     JoinResult {
         op_id: String,

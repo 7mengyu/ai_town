@@ -1,6 +1,6 @@
 //! WebSocket 会话与广播。只传输消息，不读取或修改运行配置。
 use crate::avatar::Controls;
-use host::{recording::Tape, HostError};
+use host::{player_token::PlayerIdentity, recording::Tape, HostError};
 use kernel::World;
 use protocol::{ClientMsg, EventInfo, RosterLocale, ServerMsg};
 use std::collections::BTreeMap;
@@ -70,8 +70,8 @@ pub(crate) enum NetworkEvent {
     Command {
         connection: u64,
         message: Box<ClientMsg>,
-        /// 玩家 token 验证通过时的玩家 ID；未验证时为空。
-        player: Option<String>,
+        /// 玩家 token 验证通过时的玩家身份；未验证时为空。
+        player: Option<PlayerIdentity>,
         /// 管理服务的受信内部连接：配了玩家 token 密钥、没带玩家 token，且会话校验通过。
         trusted: bool,
     },
@@ -164,14 +164,14 @@ pub(crate) fn listen(
 
 /// 握手：校验会话标识与玩家 token，成功后先发世界身份。任何一步失败都丢弃这条连接。
 /// 握手请求照 HANDSHAKE_WAIT 等；握完把读等待换成 READ_WAIT，再交给 serve_connection。
-/// 返回 (WebSocket, 玩家 ID, 是否受信)。玩家 token 验证通过时返回玩家 ID，否则为 None；
+/// 返回 (WebSocket, 玩家身份, 是否受信)。玩家 token 验证通过时返回玩家身份，否则为 None；
 /// 受信表示配了玩家 token 密钥、这条连接没带玩家 token，且会话校验通过（管理服务的内部连接）。
 fn handshake(
     stream: TcpStream,
     token: Option<&str>,
     player_token_key: Option<&str>,
     greeting: Option<&str>,
-) -> Option<(WebSocket<TcpStream>, Option<String>, bool)> {
+) -> Option<(WebSocket<TcpStream>, Option<PlayerIdentity>, bool)> {
     stream.set_nodelay(true).ok();
     stream.set_read_timeout(Some(HANDSHAKE_WAIT)).ok();
     stream.set_write_timeout(Some(WRITE_TIMEOUT)).ok();
@@ -181,15 +181,15 @@ fn handshake(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let mut player_id: Option<String> = None;
+    let mut player = None;
     let mut trusted = false;
     let mut ws = tungstenite::accept_hdr(stream, |request: &Request, response: Response| {
         let query = request.uri().query().unwrap_or("");
         // Check player token first (takes precedence)
         if let Some(player_value) = query.split('&').find_map(|p| p.strip_prefix("player=")) {
             if let Some(ref k) = key {
-                if let Some(id) = host::player_token::verify(k, player_value, now) {
-                    player_id = Some(id);
+                if let Some(identity) = host::player_token::verify(k, player_value, now) {
+                    player = Some(identity);
                     return Ok(response);
                 }
             }
@@ -222,7 +222,7 @@ fn handshake(
             return None;
         }
     }
-    Some((ws, player_id, trusted))
+    Some((ws, player, trusted))
 }
 
 /// 一条连接：把广播队列全部发出，再读一条客户端命令（超时即过），直到任一方向断开。
@@ -231,7 +231,7 @@ fn serve_connection(
     rx: Receiver<String>,
     to_sim: SyncSender<NetworkEvent>,
     connection: u64,
-    player: Option<String>,
+    player: Option<PlayerIdentity>,
     trusted: bool,
     peers: &Peers,
 ) {
@@ -355,7 +355,10 @@ pub(crate) fn broadcast(clients: &Clients, msg: &ServerMsg) {
         .lock()
         .unwrap()
         .retain(|id, peer| peer.deliver(*id, json.clone()));
-    clients.tape.record(msg, &json);
+    // 在线名单随连接变化，只发给正在看世界的页面。
+    if !matches!(msg, ServerMsg::Players { .. }) {
+        clients.tape.record(msg, &json);
+    }
 }
 
 /// 广播名册，按连接裁剪 thought：旁观连接（未控制角色）去掉所有人的 thought；

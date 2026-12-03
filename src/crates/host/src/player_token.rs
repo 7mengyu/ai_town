@@ -1,6 +1,6 @@
 //! Player token signing and verification: HMAC-SHA256 with hex-encoded signatures.
-//! Token format: "{player}.{expires_unix}.{signature_hex}"
-//! The signature covers "{player}.{expires_unix}".
+//! Token format: "{player}.{nickname_hex}.{expires_unix}.{signature_hex}".
+//! The signature covers all three claims. Hex keeps UTF-8 nicknames safe in the WebSocket URL.
 use sha2::{Digest, Sha256};
 
 const IPAD: u8 = 0x36;
@@ -31,80 +31,65 @@ fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Sign a player token: HMAC-SHA256(key, "{player}.{expires}").
-/// Returns "{player}.{expires}.{signature_hex}".
-pub fn sign(key: &str, player: &str, expires: u64) -> Result<String, String> {
-    if player.contains('.') {
-        return Err("player id must not contain '.'".into());
-    }
-    let message = format!("{player}.{expires}");
-    let sig = hmac_sha256(key.as_bytes(), message.as_bytes());
-    Ok(format!("{player}.{expires}.{}", to_hex(&sig)))
+#[derive(Clone)]
+pub struct PlayerIdentity {
+    pub id: String,
+    pub nickname: String,
 }
 
-/// Verify a player token. Returns Some(player_id) if valid, None otherwise.
-/// All comparisons run in constant-ish time: no early exit leaks format or length
-/// information. The HMAC-SHA256 output is always 32 bytes; we always decode hex into
-/// a 32-byte buffer (zero-filled on invalid input) and compare.
-pub fn verify(key: &str, token: &str, now: u64) -> Option<String> {
-    let mut parts = token.rsplitn(3, '.');
-    let sig_hex = parts.next().unwrap_or("");
-    let expires_str = parts.next().unwrap_or("");
-    let player = parts.next().unwrap_or("");
+pub fn sign(key: &str, player: &str, nickname: &str, expires: u64) -> Result<String, String> {
+    if player.is_empty() || player.contains('.') {
+        return Err("player id must be non-empty and not contain '.'".into());
+    }
+    if nickname.is_empty() {
+        return Err("player nickname must be non-empty".into());
+    }
+    let claims = format!("{player}.{}.{expires}", to_hex(nickname.as_bytes()));
+    let sig = hmac_sha256(key.as_bytes(), claims.as_bytes());
+    Ok(format!("{claims}.{}", to_hex(&sig)))
+}
 
-    if player.is_empty() {
+/// Verify the signature over the exact claims before trusting the identity.
+pub fn verify(key: &str, token: &str, now: u64) -> Option<PlayerIdentity> {
+    let (claims, sig_hex) = token.rsplit_once('.')?;
+    let (identity, expires) = claims.rsplit_once('.')?;
+    let (id, nickname_hex) = identity.split_once('.')?;
+    let expires = expires.parse::<u64>().ok()?;
+    if id.is_empty() || sig_hex.len() != 64 {
         return None;
     }
-
-    // Parse expires; invalid / non-numeric becomes 0 (which is always expired:
-    // now > 0, so diff below will fail). We still compute the full HMAC and
-    // run the same comparison so the timing path does not branch on validity.
-    let expires: u64 = expires_str.parse().unwrap_or(0);
-    let message = format!("{player}.{expires}");
-    let expected = hmac_sha256(key.as_bytes(), message.as_bytes());
-    let provided = from_hex_fixed(sig_hex, expected.len());
-    let mut diff = 0u8;
-    for i in 0..expected.len() {
-        diff |= provided[i] ^ expected[i];
+    let provided = from_hex(sig_hex)?;
+    let expected = hmac_sha256(key.as_bytes(), claims.as_bytes());
+    let diff = provided
+        .iter()
+        .zip(expected)
+        .fold(0u8, |diff, (a, b)| diff | (a ^ b));
+    if diff != 0 || now > expires {
+        return None;
     }
-    if diff == 0 && now <= expires {
-        Some(player.to_string())
-    } else {
-        None
-    }
+    let nickname = String::from_utf8(from_hex(nickname_hex)?).ok()?;
+    (!nickname.is_empty()).then(|| PlayerIdentity {
+        id: id.to_owned(),
+        nickname,
+    })
 }
 
-/// Decode hex into a fixed-length buffer. If the input is not exactly
-/// `len * 2` hex characters or contains invalid hex, returns a zero-filled
-/// buffer that will fail constant-time comparison without leaking length
-/// information.
-fn from_hex_fixed(text: &str, len: usize) -> Vec<u8> {
-    let bytes = text.as_bytes();
-    if bytes.len() != len * 2 {
-        return vec![0u8; len];
+fn from_hex(text: &str) -> Option<Vec<u8>> {
+    if text.len() % 2 != 0 {
+        return None;
     }
-    let mut out = vec![0u8; len];
-    let mut valid = true;
-    for i in 0..len {
-        let hi = hex_digit(bytes[i * 2]);
-        let lo = hex_digit(bytes[i * 2 + 1]);
-        if hi > 15 || lo > 15 {
-            valid = false;
-        }
-        out[i] = hi * 16 + lo;
-    }
-    if !valid {
-        return vec![0u8; len];
-    }
-    out
+    text.as_bytes()
+        .chunks_exact(2)
+        .map(|pair| Some((hex_digit(pair[0])? << 4) | hex_digit(pair[1])?))
+        .collect()
 }
 
-fn hex_digit(b: u8) -> u8 {
+fn hex_digit(b: u8) -> Option<u8> {
     match b {
-        b'0'..=b'9' => b - b'0',
-        b'a'..=b'f' => b - b'a' + 10,
-        b'A'..=b'F' => b - b'A' + 10,
-        _ => 255,
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
     }
 }
 
@@ -116,20 +101,21 @@ mod tests {
 
     #[test]
     fn sign_and_verify_roundtrip() {
-        let token = sign(KEY, "player1", 9999999999).unwrap();
+        let token = sign(KEY, "player1", "玩家_甲", 9999999999).unwrap();
         let player = verify(KEY, &token, 100).unwrap();
-        assert_eq!(player, "player1");
+        assert_eq!(player.id, "player1");
+        assert_eq!(player.nickname, "玩家_甲");
     }
 
     #[test]
     fn expired_token_is_rejected() {
-        let token = sign(KEY, "player1", 100).unwrap();
+        let token = sign(KEY, "player1", "Alpha", 100).unwrap();
         assert!(verify(KEY, &token, 101).is_none());
     }
 
     #[test]
     fn tampered_signature_is_rejected() {
-        let token = sign(KEY, "player1", 9999999999).unwrap();
+        let token = sign(KEY, "player1", "Alpha", 9999999999).unwrap();
         // Change last character of signature
         let mut chars: Vec<char> = token.chars().collect();
         let last = chars.len() - 1;
@@ -140,7 +126,7 @@ mod tests {
 
     #[test]
     fn wrong_key_is_rejected() {
-        let token = sign(KEY, "player1", 9999999999).unwrap();
+        let token = sign(KEY, "player1", "Alpha", 9999999999).unwrap();
         assert!(verify("different-key", &token, 100).is_none());
     }
 
@@ -155,6 +141,6 @@ mod tests {
 
     #[test]
     fn player_id_with_dot_is_rejected_on_sign() {
-        assert!(sign(KEY, "bad.id", 9999999999).is_err());
+        assert!(sign(KEY, "bad.id", "Alpha", 9999999999).is_err());
     }
 }

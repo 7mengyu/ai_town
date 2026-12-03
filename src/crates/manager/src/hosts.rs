@@ -1,4 +1,5 @@
 //! 按需启动的世界进程：一个小镇一个 host。
+use crate::auth::User;
 use crate::error::ApiError;
 use crate::storage::{read_json, Storage};
 use crate::ws;
@@ -117,7 +118,7 @@ impl Hosts {
         &self,
         storage: &Storage,
         id: &str,
-        player_id: &str,
+        player: &User,
         host: &str,
     ) -> Result<Value, ApiError> {
         let map = storage.map(id)?;
@@ -141,8 +142,13 @@ impl Hosts {
                 .map(|d| d.as_secs())
                 .unwrap_or(0)
                 + 3600;
-            let player_token = host::player_token::sign(&self.player_token_key, player_id, expires)
-                .map_err(|e| ApiError::bad(e))?;
+            let player_token = host::player_token::sign(
+                &self.player_token_key,
+                &player.id,
+                &player.nickname,
+                expires,
+            )
+            .map_err(ApiError::bad)?;
             // Frontend endpoint uses only ?player= (no session)
             let front_endpoint = browser_endpoint(host, port, &player_token);
             return info(
@@ -242,8 +248,13 @@ impl Hosts {
             .map(|d| d.as_secs())
             .unwrap_or(0)
             + 3600;
-        let player_token = host::player_token::sign(&self.player_token_key, player_id, expires)
-            .map_err(|e| ApiError::bad(e))?;
+        let player_token = host::player_token::sign(
+            &self.player_token_key,
+            &player.id,
+            &player.nickname,
+            expires,
+        )
+        .map_err(ApiError::bad)?;
         // Frontend endpoint uses only ?player= (no session);
         // internal Record.endpoint keeps ?session= for management paths.
         let front_endpoint = browser_endpoint(host, port, &player_token);

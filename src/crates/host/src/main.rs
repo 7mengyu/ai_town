@@ -253,6 +253,7 @@ fn build_runtime(
         reels,
         watchers: Default::default(),
         connection_players: std::collections::BTreeMap::new(),
+        published_players: Vec::new(),
         multiplayer: args.player_token_key.is_some(),
     })
 }
