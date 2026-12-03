@@ -42,10 +42,12 @@ fn cookie_of(response: &str) -> Option<String> {
     })
 }
 
-/// 带会话 Cookie 的 /api/towns 列表请求，Host 由调用方指定
-fn list_with_host(manager: &Manager, host: &str) -> (u16, Value) {
-    let head =
-        format!("GET /api/towns HTTP/1.1\r\nHost: {host}\r\nCookie: town_session={SECRET}\r\n");
+/// 带应用会话与登录用户 Cookie 的 /api/towns 列表请求，Host 由调用方指定
+fn list_with_host(manager: &Manager, host: &str, user: &str) -> (u16, Value) {
+    let head = format!(
+        "GET /api/towns HTTP/1.1\r\nHost: {host}\r\n\
+         Cookie: town_session={SECRET}; town_user={user}\r\n"
+    );
     let (status, response) = manager.request(&head, "");
     (status, body_of(&response))
 }
@@ -121,9 +123,12 @@ fn fake_host() -> &'static Path {
 
 #[test]
 fn bind_address_is_configurable_and_reaches_towns_api() {
-    let manager = Manager::start_env("bind-lan", json!({}), &[("TOWN_BIND", "0.0.0.0")]);
+    let mut env = admin_env().to_vec();
+    env.push(("TOWN_BIND", "0.0.0.0"));
+    let manager = Manager::start_env("bind-lan", json!({}), &env);
     assert_eq!(ready(&manager)["bind"], "0.0.0.0");
-    let (status, body) = list_with_host(&manager, &format!("127.0.0.1:{}", manager.port));
+    let user = login(&manager);
+    let (status, body) = list_with_host(&manager, &format!("127.0.0.1:{}", manager.port), &user);
     assert_eq!(status, 200, "{body}");
 }
 
@@ -167,37 +172,48 @@ fn allowed_hosts_controls_remote_origins() {
     let remote = "192.168.1.10:5174";
 
     // 未配置白名单：局域网来源被拒，本机来源始终允许
-    let manager = Manager::start_env("hosts-default", json!({}), &[("TOWN_ALLOWED_HOSTS", "")]);
-    let (status, body) = list_with_host(&manager, remote);
+    let mut env = admin_env().to_vec();
+    env.push(("TOWN_ALLOWED_HOSTS", ""));
+    let manager = Manager::start_env("hosts-default", json!({}), &env);
+    let user = login(&manager);
+    let (status, body) = list_with_host(&manager, remote, &user);
     assert_eq!(status, 403, "{body}");
-    let (status, _) = list_with_host(&manager, &format!("127.0.0.1:{}", manager.port));
+    let (status, _) = list_with_host(&manager, &format!("127.0.0.1:{}", manager.port), &user);
     assert_eq!(status, 200);
 
     // 白名单里的来源通过；本机来源不受影响
-    let manager = Manager::start_env("hosts-allow", json!({}), &[("TOWN_ALLOWED_HOSTS", remote)]);
-    let (status, body) = list_with_host(&manager, remote);
+    let mut env = admin_env().to_vec();
+    env.push(("TOWN_ALLOWED_HOSTS", remote));
+    let manager = Manager::start_env("hosts-allow", json!({}), &env);
+    let user = login(&manager);
+    let (status, body) = list_with_host(&manager, remote, &user);
     assert_eq!(status, 200, "{body}");
-    let (status, _) = list_with_host(&manager, &format!("127.0.0.1:{}", manager.port));
+    let (status, _) = list_with_host(&manager, &format!("127.0.0.1:{}", manager.port), &user);
     assert_eq!(status, 200);
 
     // 通配允许任意 Host
-    let manager = Manager::start_env("hosts-wildcard", json!({}), &[("TOWN_ALLOWED_HOSTS", "*")]);
-    let (status, body) = list_with_host(&manager, "town.example:9000");
+    let mut env = admin_env().to_vec();
+    env.push(("TOWN_ALLOWED_HOSTS", "*"));
+    let manager = Manager::start_env("hosts-wildcard", json!({}), &env);
+    let user = login(&manager);
+    let (status, body) = list_with_host(&manager, "town.example:9000", &user);
     assert_eq!(status, 200, "{body}");
 }
 
 #[test]
 fn allowed_hosts_ignores_spaces_empty_items_and_case() {
-    let env = [(
+    let mut env = admin_env().to_vec();
+    env.push((
         "TOWN_ALLOWED_HOSTS",
         " Town.Example:9000 , ,192.168.1.10:5174 ",
-    )];
+    ));
     let manager = Manager::start_env("hosts-normalize", json!({}), &env);
-    let (status, body) = list_with_host(&manager, "town.example:9000");
+    let user = login(&manager);
+    let (status, body) = list_with_host(&manager, "town.example:9000", &user);
     assert_eq!(status, 200, "{body}");
-    let (status, body) = list_with_host(&manager, "192.168.1.10:5174");
+    let (status, body) = list_with_host(&manager, "192.168.1.10:5174", &user);
     assert_eq!(status, 200, "{body}");
-    let (status, _) = list_with_host(&manager, "192.168.1.11:5174");
+    let (status, _) = list_with_host(&manager, "192.168.1.11:5174", &user);
     assert_eq!(status, 403);
 }
 

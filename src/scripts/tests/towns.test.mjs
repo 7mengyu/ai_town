@@ -216,7 +216,7 @@ test('saved towns open in isolated worlds, come back after a restart, and are de
     await assert.rejects(m.api(`/${a.id}/map?hash=wrong`), /地图已变化/)
     await assert.rejects(
       worldQuery(
-        restored.endpoint.replace(/session=.*/, 'session=incorrect'),
+        restored.endpoint.replace(/player=[^&]*/, 'player=incorrect'),
         null,
         (msg) => msg.type === 'world_identity',
         2000
@@ -396,7 +396,9 @@ test('safe close: failed saves preserve the same live world, block switching, an
     assert.equal(towns.find((t) => t.id === 'spring-valley').running, false)
     assert.equal(alive(pid), true)
     const reopened = await m.api('/default-town/open', { automatic: true })
-    assert.equal(reopened.endpoint, town.endpoint)
+    // 同一个世界进程：玩家 token 每次打开都会重新签发，比较主机与端口
+    const target = (endpoint) => new URL(endpoint).host
+    assert.equal(target(reopened.endpoint), target(town.endpoint))
     assert.equal(reopened.worldId, town.worldId)
     const after = await roster(town)
     assert(after.sim_minutes > before.sim_minutes)

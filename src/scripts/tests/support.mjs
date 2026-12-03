@@ -35,10 +35,23 @@ export function rejected(document) {
   return r.stdout
 }
 
+/** 测试管理员：startManager 默认用它登录，改夹具时各测试仍然以管理员身份调接口。 */
+export const TEST_ADMIN = Object.freeze({ user: 'test-admin', password: 'test-admin-pass-1' })
+
+/** 从响应里取某个 Set-Cookie 的值 */
+function cookieOf(response, name) {
+  const cookies = response.headers.getSetCookie?.() ?? []
+  return cookies
+    .map((cookie) => cookie.split(';')[0])
+    .find((cookie) => cookie.startsWith(name + '='))
+    ?.slice(name.length + 1)
+}
+
 /**
  * 起一个管理服务（crates/manager 的 town-manager，pnpm dev 和安装包里都是它）：数据目录 home，应用数据缺省
  * 是仓库本身（和 pnpm dev 一样），世界用固定回复模型。密钥先放一份空的，不把仓库里的密钥抄进临时目录。
- * api(路径, 请求体) 调 /api/towns 下的接口，没给请求体是 GET；stop() 让它保存各世界后退出，返回退出码。
+ * 用 TEST_ADMIN 登录（TOWN_ADMIN_USER/TOWN_ADMIN_PASSWORD），api(路径, 请求体) 调 /api/towns 下的接口
+ * 时带上 town_user；没给请求体是 GET；stop() 让它保存各世界后退出，返回退出码。
  */
 export async function startManager(
   home,
@@ -67,7 +80,15 @@ export async function startManager(
       ...(mock ? ['--mock-llm'] : []),
       '--stop-on-stdin-close',
     ],
-    { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }
+    {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      env: {
+        ...process.env,
+        TOWN_ADMIN_USER: TEST_ADMIN.user,
+        TOWN_ADMIN_PASSWORD: TEST_ADMIN.password,
+      },
+    }
   )
   let output = ''
   for (const stream of [child.stdout, child.stderr]) stream.on('data', (b) => (output += b))
@@ -85,11 +106,24 @@ export async function startManager(
     }
   }
   const origin = `http://127.0.0.1:${port}`
+  const response = await fetch(`${origin}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-town-client': '1' },
+    body: JSON.stringify({ nickname: TEST_ADMIN.user, password: TEST_ADMIN.password }),
+  })
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) throw Error(data.error ?? '测试管理员登录失败')
+  const cookie = cookieOf(response, 'town_user')
+  if (!cookie) throw Error('测试管理员登录没有拿到 town_user Cookie')
   async function api(route, body) {
     const r = await fetch(`${origin}/api/towns${route}`, {
       method: body === undefined ? 'GET' : 'POST',
-      headers:
-        body === undefined ? {} : { 'content-type': 'application/json', 'x-town-client': '1' },
+      headers: {
+        ...(cookie ? { cookie: `town_user=${cookie}` } : {}),
+        ...(body === undefined
+          ? {}
+          : { 'content-type': 'application/json', 'x-town-client': '1' }),
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
     const data = await r.json()

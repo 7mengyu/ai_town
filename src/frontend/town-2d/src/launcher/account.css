@@ -1,0 +1,410 @@
+/* 账号（launcher/account.ts）：没登录时的登录层、右上角的昵称与入口、加入世界；
+   管理员后台（launcher/admin.ts）。都是启动页那套白底零件，不引入别的界面库。 */
+
+/* 还没问清楚账号时先藏起选镇页，登录层是独立的整页 */
+.map-launcher.is-locked {
+  visibility: hidden;
+}
+
+/* ---------- 登录层 ---------- */
+.login-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  padding: 24px;
+  background:
+    radial-gradient(60% 50% at 50% 12%, rgb(70 92 78 / 0.4), transparent 70%),
+    linear-gradient(to bottom, var(--night-0), #10140f);
+  place-items: center;
+}
+.login-layer[hidden] {
+  display: none;
+}
+.login-card {
+  display: grid;
+  width: min(380px, 100%);
+  gap: 12px;
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--surface-page);
+  color: var(--text);
+  box-shadow: var(--elev-3);
+}
+.login-card h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.login-intro,
+.login-note {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.login-note {
+  color: var(--text-3);
+  font-size: 12px;
+}
+.login-tabs {
+  display: flex;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+}
+.login-tabs button {
+  flex: 1;
+  height: 36px;
+  border: 0;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 14px;
+}
+.login-tabs button[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.login-field {
+  display: grid;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.login-field input {
+  height: 42px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+}
+.login-field input:focus {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent-soft);
+  outline-offset: -1px;
+}
+.login-error {
+  min-height: 20px;
+  margin: 0;
+  color: var(--danger);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.login-submit {
+  height: 44px;
+  border: 0;
+  border-radius: var(--r-s);
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  font-size: 15px;
+  font-weight: 600;
+}
+.login-submit:hover:not(:disabled) {
+  background: var(--accent-strong);
+}
+.login-submit:disabled {
+  opacity: 0.6;
+}
+
+/* ---------- 右上角：昵称、管理员标记、管理后台、退出 ---------- */
+.account-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 58px;
+  padding: 0 8px 0 14px;
+  border: 1px solid var(--hud-line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--hud-shadow);
+}
+.account-name {
+  max-width: 140px;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account-badge {
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.account-action {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-sunken);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+.account-action:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+/* ---------- 加入世界 ---------- */
+.join-world {
+  width: min(360px, calc(100% - 32px));
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--surface-page);
+  color: var(--text);
+  box-shadow: var(--elev-3);
+}
+.join-world::backdrop {
+  background: rgb(20 24 22 / 0.4);
+}
+.join-form {
+  display: grid;
+  gap: 12px;
+  padding: 20px;
+}
+.join-form h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+.join-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.join-actions .login-submit,
+.join-actions .join-cancel {
+  width: auto;
+  min-width: 88px;
+  height: 38px;
+  padding: 0 18px;
+  font-size: 14px;
+}
+.join-cancel {
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  background: var(--surface);
+  color: var(--text-2);
+}
+.join-cancel:hover {
+  background: var(--surface-sunken);
+}
+
+/* ---------- 管理后台 ---------- */
+.admin-console {
+  width: min(760px, calc(100% - 40px));
+  max-width: none;
+  max-height: min(86vh, 900px);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--surface-page);
+  color: var(--text);
+  box-shadow: var(--elev-3);
+}
+.admin-console[open] {
+  display: flex;
+  flex-direction: column;
+}
+.admin-console::backdrop {
+  background: rgb(20 24 22 / 0.4);
+}
+.admin-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 52px;
+  padding: 6px 12px 6px 18px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.admin-head h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+.admin-close {
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-sunken);
+  color: var(--text-2);
+  font-size: 13px;
+}
+.admin-close:hover {
+  background: var(--surface-hover);
+}
+.admin-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 4px 20px 20px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.admin-section {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.admin-section:last-of-type {
+  border-bottom: 0;
+}
+.admin-section h2 {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.admin-hint,
+.admin-note {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.admin-note {
+  color: var(--text-2);
+}
+.admin-section > button {
+  margin-top: 10px;
+}
+.admin-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+.admin-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  background: var(--surface);
+}
+.admin-who {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.admin-who > b {
+  overflow: hidden;
+  font-size: 14px;
+  text-overflow: ellipsis;
+}
+.admin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.admin-actions button,
+.admin-reset button,
+.admin-section > button {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-sunken);
+  color: var(--text);
+  font-size: 12px;
+}
+.admin-actions button:hover,
+.admin-reset button:hover,
+.admin-section > button:hover {
+  background: var(--surface-hover);
+}
+.admin-actions .admin-danger {
+  color: var(--danger);
+}
+.admin-actions select {
+  height: 30px;
+  max-width: 150px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+.admin-reset {
+  display: flex;
+  flex-basis: 100%;
+  gap: 6px;
+}
+.admin-reset input {
+  flex: 1;
+  height: 32px;
+  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+.admin-code {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--surface-sunken);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.admin-status {
+  min-height: 20px;
+  margin: 10px 0 0;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.admin-status.is-bad {
+  color: var(--danger);
+}
+
+@media (max-width: 719px) {
+  .account-chip {
+    height: 46px;
+    gap: 6px;
+    padding: 0 6px 0 10px;
+  }
+  .account-name {
+    max-width: 76px;
+    font-size: 13px;
+  }
+  .account-action {
+    height: 30px;
+    padding: 0 8px;
+  }
+  .admin-console {
+    width: 100%;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+  .admin-body {
+    padding: 4px 16px 28px;
+  }
+}

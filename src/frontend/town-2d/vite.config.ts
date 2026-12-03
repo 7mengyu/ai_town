@@ -1,10 +1,13 @@
 import { defineConfig } from 'vite'
 import { writeClientBuildState } from '../../scripts/client-build-state.mjs'
 import { fileURLToPath } from 'node:url'
-const proxy = {
-  '/data/props': { target: `http://127.0.0.1:${process.env.TOWN_MANAGER_PORT ?? 8788}` },
-  '/api/towns': { target: `http://127.0.0.1:${process.env.TOWN_MANAGER_PORT ?? 8788}` },
-}
+const target = `http://127.0.0.1:${process.env.TOWN_MANAGER_PORT ?? 8788}`
+const proxy = Object.fromEntries(
+  ['/data/props', '/api/towns', '/api/auth', '/api/admin', '/api/worlds'].map((path) => [
+    path,
+    { target },
+  ])
+)
 export default defineConfig({
   publicDir: false,
   plugins: [

@@ -120,10 +120,20 @@ fn api(app: &App, req: &Request, rest: &str, get: bool) -> Result<Response, ApiE
             }))
         }
         (true, "") => {
+            let user = app.auth.current(req)?;
+            // 管理员看得到服务器上的全部世界；普通玩家只看自己加入的（顺序和字段保持 storage.list 原样）
+            let joined = (!user.admin)
+                .then(|| app.members.joined(&user.id))
+                .transpose()?;
             let towns: Vec<Value> = app
                 .storage
                 .list()?
                 .into_iter()
+                .filter(|town| {
+                    joined.as_ref().is_none_or(|joined| {
+                        town["id"].as_str().is_some_and(|id| joined.contains(id))
+                    })
+                })
                 .map(|mut town| {
                     let running = town["id"]
                         .as_str()
@@ -215,6 +225,10 @@ fn api(app: &App, req: &Request, rest: &str, get: bool) -> Result<Response, ApiE
         }
         (false, "open") => {
             let user = app.auth.current(req)?;
+            // 成员校验放在启动世界之前：没加入的玩家不能把别人的世界开起来
+            if !app.members.can_view(id, &user)? {
+                return Err(ApiError::new(403, "需要先加入这个世界"));
+            }
             let automatic = body(req)?["automatic"].as_bool().unwrap_or(false);
             let _opening = app.opening();
             if app.stopping() {

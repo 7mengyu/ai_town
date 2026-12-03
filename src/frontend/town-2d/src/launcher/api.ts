@@ -17,11 +17,15 @@ function unreachableMessage() {
     : `连不上小镇服务（${location.host}），它可能已经停了，重新启动小镇服务后再试`
 }
 
-export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+/** 不限前缀的请求：登录、管理后台等接口和 /api/towns 共用同一套错误处理 */
+export async function request<T>(
+  path: string,
+  { method = 'GET', body, signal }: { method?: string; body?: unknown; signal?: AbortSignal } = {}
+): Promise<T> {
   let response: Response
   try {
-    response = await fetch('/api/towns' + path, {
-      method: body === undefined ? 'GET' : 'POST',
+    response = await fetch(path, {
+      method,
       headers:
         body === undefined ? {} : { 'Content-Type': 'application/json', 'X-Town-Client': '1' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -44,4 +48,12 @@ export async function api<T>(path: string, body?: unknown, signal?: AbortSignal)
     )
   if (!isJson) throw new TownApiError('小镇服务返回了非 JSON 内容')
   return data as T
+}
+
+export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  return request<T>('/api/towns' + path, {
+    method: body === undefined ? 'GET' : 'POST',
+    body,
+    signal,
+  })
 }

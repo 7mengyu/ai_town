@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 #[test]
 fn town_api_needs_session_and_static_files_stay_in_web_dir() {
-    let manager = Manager::start("http");
+    let manager = admin_manager("http");
     let cookie = format!("Cookie: town_session={SECRET}\r\n");
 
     // 没有会话、口令不对、冒充别的站点：都拿不到小镇列表
@@ -32,8 +32,14 @@ fn town_api_needs_session_and_static_files_stay_in_web_dir() {
     let (status, response) = manager.get(&format!("/__session?k={SECRET}"), "");
     assert_eq!(status, 302);
     assert!(response.contains("HttpOnly; SameSite=Strict"), "{response}");
-    let (status, response) = manager.get("/api/towns", &cookie);
-    assert_eq!(status, 200);
+    // 应用会话还不够：没登录玩家身份时列表要 401
+    assert_eq!(manager.get("/api/towns", &cookie).0, 401);
+    let user = admin_login(&manager);
+    let (status, response) = manager.get(
+        "/api/towns",
+        &format!("Cookie: town_session={SECRET}; town_user={user}\r\n"),
+    );
+    assert_eq!(status, 200, "{response}");
     // 随应用发的内置小镇第一次运行就都在
     for (id, _) in manager::storage::BUILTIN_TOWNS {
         assert!(response.contains(id), "{response}");
@@ -225,7 +231,10 @@ fn created_maps_are_validated_before_they_become_towns() {
     // 重复提交同一次保存：还是同一个小镇
     assert_eq!(save(&draft["version"]).1["id"], town["id"]);
 
-    let (status, list) = manager.get("/api/towns", &format!("Cookie: town_session={SECRET}\r\n"));
+    let (status, list) = manager.get(
+        "/api/towns",
+        &format!("Cookie: town_session={SECRET}; town_user={admin}\r\n"),
+    );
     assert_eq!(status, 200);
     let id = town["id"].as_str().unwrap();
     assert!(list.contains(id), "{list}");

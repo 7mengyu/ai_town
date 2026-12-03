@@ -357,7 +357,7 @@ impl Auth {
     }
 
     /// 删除用户。管理员不能删除自己；删的是可用管理员时，必须还剩别的可用管理员。
-    /// 角色与世界成员的解绑属于后续任务（邀请码与成员关系），这里只删账号
+    /// 账号删掉后由成员模块清掉他在各世界的成员关系与房主身份（见 members::forget_user）。
     pub fn delete(&self, id: &str, actor: &User) -> Result<(), ApiError> {
         if id == actor.id {
             return Err(ApiError::new(403, "管理员不能删除自己"));
@@ -618,6 +618,8 @@ pub fn admin_api(app: &App, req: &Request, rest: &str) -> Result<Response, ApiEr
                 return Err(not_found());
             };
             app.auth.delete(id, &actor)?;
+            // 账号没了，成员关系与房主身份一起清掉；世界本身留着
+            app.members.forget_user(id)?;
             ok()
         }
         _ => Err(not_found()),

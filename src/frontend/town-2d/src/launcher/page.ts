@@ -5,12 +5,11 @@ import type { MapEntry } from 'town-shared/mapDocument'
 import type { GameMap } from 'town-shared/gameMap'
 import { $, query } from 'town-shared/dom'
 import { errorText } from 'town-shared/format'
-import { pauseWorld } from 'town-shared/pauseWorld'
 import { loadDocument } from '../assets'
 import { createMapRenderer } from '../mapRenderers'
 import { gameUrl, listMaps, openMap } from './catalog'
 import { initCreator } from './creator'
-import { fetchAccount } from './account'
+import { installAccount, type Account } from './account'
 import { PREFABS, type Prefab } from 'town-shared/prefabs/index'
 import { generatePrefab, isBuiltinTown, prefabRow, prefabTownId } from './prefabEntry'
 import { api } from './api'
@@ -748,7 +747,6 @@ enter.onclick = async () => {
   }, 1500)
   try {
     const [runtime] = await Promise.all([openMap(map.id), going.done])
-    await pauseWorld(runtime.endpoint)
     // 最后一帧和飞到位的那几样交给游戏页，垫着等场景建好（enterHandoff.ts）
     const image = shownPreview()?.map.still?.(2400)
     if (image) saveHandoff(map.id, image, going.flown)
@@ -905,27 +903,27 @@ reset.onclick = async () => {
   }
 }
 // 建镇：只有管理员看得到入口，普通玩家不显示（服务端也会独立校验）
-void fetchAccount().then((account) => {
-  if (account?.admin) {
-    initCreator(
-      (id, problem) => {
-        // 刚建好的小镇先看整张图，不停在开场的近景；保存后没能进镇时在这里说原因
-        fitNext = id
-        void refresh(id).then(() => {
-          if (problem) $('pause-status').textContent = problem
-        })
-      },
-      () => maps.map((m) => m.name),
-      () => homeSettings.connect(),
-      // 保存并进镇：和「进入游戏」一样先打开、停住世界，再进游戏页
-      async (id) => {
-        const runtime = await openMap(id)
-        await pauseWorld(runtime.endpoint)
-        location.assign(gameUrl(runtime))
-      }
-    )
-  }
-})
+let creatorReady = false
+function startCreator(account: Account) {
+  if (creatorReady || !account.admin) return
+  creatorReady = true
+  initCreator(
+    (id, problem) => {
+      // 刚建好的小镇先看整张图，不停在开场的近景；保存后没能进镇时在这里说原因
+      fitNext = id
+      void refresh(id).then(() => {
+        if (problem) $('pause-status').textContent = problem
+      })
+    },
+    () => maps.map((m) => m.name),
+    () => homeSettings.connect(),
+    // 保存并进镇：和「进入游戏」一样先打开，再进游戏页
+    async (id) => {
+      const runtime = await openMap(id)
+      location.assign(gameUrl(runtime))
+    }
+  )
+}
 // ← → 换到旁边那张明信片（赏景时这两个键归景色条换时刻；建镇页、设定页开着时不管）
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
@@ -992,4 +990,11 @@ onBack(() => {
   actions.open = false
   return true
 })
-void refresh().then((ok) => ok && showIntro())
+// 先问登录：没登录时选镇页被登录层盖住，列表等登录后再拉；加入世界、登录、注册之后都从这里刷新
+void installAccount({
+  async refresh(account, selectId) {
+    $('map-empty').textContent = account.admin ? '还没有可用的小镇。' : '还没有加入任何世界。'
+    startCreator(account)
+    if (await refresh(selectId)) showIntro()
+  },
+})

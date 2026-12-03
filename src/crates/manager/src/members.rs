@@ -6,6 +6,7 @@ use crate::error::ApiError;
 use crate::http::{Request, Response};
 use crate::App;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -81,6 +82,24 @@ impl Members {
             return Err(ApiError::new(404, "请求的小镇或文件不存在"));
         }
         Ok(dir)
+    }
+
+    /// 数据目录里所有编号合规的小镇，按编号排好；还没有 towns/ 时为空。
+    fn town_ids(&self) -> Result<Vec<String>, ApiError> {
+        let towns = self.root.join("towns");
+        let entries = match fs::read_dir(&towns) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e.into()),
+        };
+        let mut ids: Vec<String> = entries
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| crate::storage::safe_id(name).is_ok())
+            .collect();
+        ids.sort();
+        Ok(ids)
     }
 
     fn lock_file(&self) -> MutexGuard<'_, ()> {
@@ -197,14 +216,7 @@ impl Members {
             return Ok(None);
         }
         let towns = self.root.join("towns");
-        let mut ids: Vec<String> = fs::read_dir(&towns)?
-            .filter_map(|entry| entry.ok())
-            .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .filter(|name| crate::storage::safe_id(name).is_ok())
-            .collect();
-        ids.sort();
-        for id in ids {
+        for id in self.town_ids()? {
             let dir = towns.join(&id);
             if dir.join("map.json").is_file()
                 && self.read_invite(&dir)?.is_some_and(|i| i.code == code)
@@ -213,6 +225,63 @@ impl Members {
             }
         }
         Ok(None)
+    }
+
+    /// 玩家已加入的世界编号。列表按它过滤：普通玩家只看到自己加入的世界。
+    pub fn joined(&self, user: &str) -> Result<HashSet<String>, ApiError> {
+        let _guard = self.lock_file();
+        let towns = self.root.join("towns");
+        let mut joined = HashSet::new();
+        for id in self.town_ids()? {
+            let dir = towns.join(&id);
+            if dir.join("map.json").is_file()
+                && self
+                    .read_members(&dir)?
+                    .members
+                    .iter()
+                    .any(|m| m.user == user)
+            {
+                joined.insert(id);
+            }
+        }
+        Ok(joined)
+    }
+
+    /// 管理员，或者这个世界的成员，才进得去。世界不存在时 404。
+    pub fn can_view(&self, id: &str, actor: &User) -> Result<bool, ApiError> {
+        if actor.admin {
+            return Ok(true);
+        }
+        let dir = self.town_dir(id)?;
+        let _guard = self.lock_file();
+        Ok(self
+            .read_members(&dir)?
+            .members
+            .iter()
+            .any(|m| m.user == actor.id))
+    }
+
+    /// 删除用户后清掉他在所有世界里的成员关系和房主身份；世界本身不删。没变化的文件不重写。
+    pub fn forget_user(&self, user: &str) -> Result<(), ApiError> {
+        let _guard = self.lock_file();
+        let towns = self.root.join("towns");
+        for id in self.town_ids()? {
+            let dir = towns.join(&id);
+            if !dir.join("map.json").is_file() {
+                continue;
+            }
+            let mut file = self.read_members(&dir)?;
+            let members = file.members.len();
+            file.members.retain(|m| m.user != user);
+            let owned = file.owner.as_deref() == Some(user);
+            if owned {
+                file.owner = None;
+            }
+            if members != file.members.len() || owned {
+                self.write_members(&dir, &file)?;
+            }
+        }
+        Ok(())
     }
 
     /// 指派房主：房主自动成为成员；满员时不能再把非成员拉进来。
