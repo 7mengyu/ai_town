@@ -268,8 +268,9 @@ export function createPanels(input: ShellInputs) {
     ready: () => !!worldSettings.state()?.ready,
     create: open.newVillager,
     library: open.library,
-    requestLibrary: pages.residents.requestLibrary,
-    invite: pages.residents.invite,
+    // 多人空镇不读世界内村民库、不发邀请命令：直接让玩家去角色面板新建角色
+    requestLibrary: pages.multiplayer ? () => {} : pages.residents.requestLibrary,
+    invite: pages.multiplayer ? async () => open.residents() : pages.residents.invite,
     modelOptions: () => models.options(),
     joinModel: pages.residents.joinModel,
     chooseModel: pages.residents.setJoinModel,
