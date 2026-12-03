@@ -197,7 +197,7 @@ export function initCharactersPanel(deps: CharactersDeps) {
   }
 
   function close() {
-    lifecycle.close()
+    if (lifecycle.isOpen()) lifecycle.close()
   }
 
   const panel = {
