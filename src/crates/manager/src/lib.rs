@@ -6,6 +6,7 @@ mod creation;
 pub mod error;
 mod hosts;
 pub mod http;
+mod members;
 mod positions;
 mod routes;
 pub mod storage;
@@ -98,6 +99,8 @@ pub struct App {
     town_locks: TownLocks,
     /// 用户账户：注册、登录、会话与管理员（见 auth.rs）
     auth: auth::Auth,
+    /// 世界的成员与邀请码（见 members.rs）
+    members: members::Members,
     /// 用户目录里的应用配置（模型服务、密钥、道具库路径），建镇时读
     config: std::path::PathBuf,
     drafts: creation::Drafts,
@@ -246,6 +249,7 @@ fn serve(options: Options, storage: Storage) -> Result<(), String> {
     // 环境变量指定的管理员每次启动都同步：不存在则创建，存在则覆盖口令
     let auth = auth::Auth::new(options.root.clone());
     auth.sync_admin().map_err(|e| e.message)?;
+    let members = members::Members::new(options.root.clone());
     let hosts = Hosts::new(
         options.host_bin.clone(),
         options.app.clone(),
@@ -271,6 +275,7 @@ fn serve(options: Options, storage: Storage) -> Result<(), String> {
         hosts,
         town_locks: TownLocks::default(),
         auth,
+        members,
         config,
         drafts: creation::Drafts::default(),
         downloads: builtin::Downloads::default(),

@@ -106,14 +106,14 @@ fn usable_admins(users: &[User]) -> usize {
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
-struct User {
-    id: String,
+pub struct User {
+    pub id: String,
     nickname: String,
     password_hash: String,
     salt: String,
-    admin: bool,
+    pub admin: bool,
     #[serde(default)]
-    disabled: bool,
+    pub disabled: bool,
     created_at: u64,
 }
 
@@ -287,6 +287,11 @@ impl Auth {
             .into_iter()
             .find(|u| u.id == id && !u.disabled)
             .ok_or_else(|| ApiError::new(401, "请先登录"))
+    }
+
+    /// 按编号找用户（指派房主这类接口要确认目标存在）
+    pub fn find(&self, id: &str) -> Result<Option<User>, ApiError> {
+        Ok(self.read_users()?.into_iter().find(|u| u.id == id))
     }
 
     /// 用户列表（管理员用）：不含口令哈希与盐
@@ -558,6 +563,22 @@ pub fn admin_api(app: &App, req: &Request, rest: &str) -> Result<Response, ApiEr
         }
         ("POST", rest) => {
             let body = crate::routes::body(req)?;
+            if let Some(rest) = rest.strip_prefix("/towns/") {
+                // 给世界指派房主：房主自动成为成员（见 members.rs）
+                let Some((id, action)) = rest.split_once('/') else {
+                    return Err(not_found());
+                };
+                return match action {
+                    "owner" => {
+                        let user_id = body["user_id"]
+                            .as_str()
+                            .ok_or_else(|| ApiError::bad("缺少用户编号"))?;
+                        crate::members::assign_owner(app, id, user_id)?;
+                        ok()
+                    }
+                    _ => Err(not_found()),
+                };
+            }
             let Some(rest) = rest.strip_prefix("/users/") else {
                 return Err(not_found());
             };

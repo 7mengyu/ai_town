@@ -45,6 +45,9 @@ fn dispatch(app: &App, req: &Request) -> Result<Response, ApiError> {
     if let Some(rest) = path.strip_prefix("/api/admin") {
         return crate::auth::admin_api(app, req, rest);
     }
+    if let Some(rest) = path.strip_prefix("/api/worlds") {
+        return crate::members::worlds_api(app, req, rest);
+    }
     if let Some(rest) = path.strip_prefix("/api/towns") {
         if let Some(secret) = &app.options.session_secret {
             if req.cookie(SESSION_COOKIE) != Some(secret.as_str()) {
@@ -226,6 +229,20 @@ fn api(app: &App, req: &Request, rest: &str, get: bool) -> Result<Response, ApiE
             }
             let marks = positions(&app.storage.town(id)?, &map.document, &request["instances"])?;
             ok(json!({ "positions": marks }))
+        }
+        // 世界的邀请码与成员：房主或管理员才能看，接口要求已登录（见 members.rs）
+        (true, "invite") => {
+            let actor = app.auth.current(req)?;
+            ok(app.members.invite_code(id, &actor)?)
+        }
+        (false, "invite/reset") => {
+            body(req)?;
+            let actor = app.auth.current(req)?;
+            ok(app.members.reset_invite(id, &actor)?)
+        }
+        (true, "members") => {
+            let actor = app.auth.current(req)?;
+            ok(app.members.listed(id, &actor)?)
         }
         _ => Err(ApiError::new(404, "操作不存在")),
     }
