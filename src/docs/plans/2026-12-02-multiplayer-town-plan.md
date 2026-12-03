@@ -92,14 +92,14 @@ corepack pnpm typecheck
 - `World::possessed()` 从"第一个被附身者"改为按 actor 查询。
 - 删除 `possess` 中"全局只能有一个附身"的前置条件。
 - 保留"附身目标不能被另一个玩家控制"的按目标互斥。
-- `player_id()` 不再作为全局入口，改为调用方显式传 actor id；保留旧方法用于单机兼容，标注弃用。
+- `player_id()` 不再作为全局入口，改为调用方显式传 actor id；保留旧方法用于单机兼容，doc 注释标明仅限单玩家路径（未加 `#[deprecated]`，避免干扰现有调用）。
 - 读档校验 `validate_player_actor` 与 `validate_avatar` 中的数量上限改为按玩家校验，不再限制世界总数。
 
 ### 1.4 存档版本
 
 - kernel 的 `SCHEMA_VERSION` 从 5 升到 6；host 的 `migration::SCHEMA_VERSION` 从 8 升到 9。
 - 新增 `Backup` 变体和迁移函数，旧档读入后控制归属为空。
-- 旧档回归夹具放在 `crates/host/tests/fixtures/`，参照 `save-v5`。
+- 旧档回归：v8 迁移用例在 `crates/host/tests/persistence.rs` 内由 v9 存档改造构造旧形状，未新增静态夹具；`save-v5` 真实夹具继续覆盖更早版本。
 - 注意区分两个 `check_identity`：地图身份与存档身份不是同一套。
 
 ### 1.5 世界暂停语义
@@ -143,7 +143,7 @@ corepack pnpm typecheck
 - `crates/kernel/src/avatar/commands.rs`、`avatar/view.rs`：所有 `player_id()` 调用改为显式目标。
 - `crates/kernel/src/history.rs`：`current_state` 增加控制归属字段。
 - `crates/kernel/src/snapshot.rs`：版本号与读档校验。
-- `crates/kernel/src/interactions/commands.rs`：`player_pair_place` 支持双方都是玩家。
+- `crates/kernel/src/interactions/commands.rs`：双玩家互动由 `check_pair_here` 的"同一驻留处所"回退规则支持；`player_pair_place` 本身只处理一方玩家、一方村民。
 - `crates/kernel/src/miracle.rs`、`sightings.rs`：移除对唯一玩家 ID 的假设。
 
 host：
@@ -151,15 +151,15 @@ host：
 - `crates/host/src/avatar/mod.rs`：`Control` 单例改为按连接和目标的映射。
 - `crates/host/src/avatar/command.rs`：`enter`、`take_over`、`resume_control`、`release_player` 的占用判断改为按目标。
 - `crates/host/src/avatar/input.rs`、`tick.rs`：方向输入按控制者独立。
-- `crates/host/src/avatar/view.rs`：`occupied_elsewhere` 改为按目标。
+- `crates/host/src/avatar/view.rs`：`occupied_elsewhere` 保留"世界有任何控制"语义，用于没有控制权的连接显示占用；前端入口不再据此禁用，改按名册 `controlled_by` 判断。
 - `crates/host/src/runtime.rs`：`next_pace` 暂停语义。
 - `crates/host/src/transaction.rs`：回滚覆盖新的控制结构。
-- `crates/host/src/network.rs`：连接绑定玩家 ID 的入口（本阶段可先用查询参数模拟）。
+- `crates/host/src/network.rs`：阶段 1 不绑定玩家身份；控制归属 owner 由 `avatar/command.rs` 的 `take_over` 用连接号 `c{connection}` 生成，前端 `?player=` 参数只用于租约令牌分键。真实玩家 token 的握手校验在 T2.4 做。
 
 协议：
 
 - `crates/protocol/src/roster.rs`：`RosterMember` 增加控制者字段。
-- 新增玩家列表消息（可为阶段 4 预留，但结构本阶段定下）。
+- 玩家列表消息整体推迟到阶段 4（T4.2），阶段 1 不定义结构。
 - `crates/protocol/tests/wire.rs`、`tests/wire/samples.rs`、`frontend/town-shared/src/protocol.ts` 同步。
 
 前端：
@@ -167,7 +167,7 @@ host：
 - `frontend/town-shared/src/avatar/lease.ts`：存储键加入玩家维度。
 - `frontend/town-shared/src/avatar/controller.ts`：处理控制权变更和新名册字段。
 - `frontend/town-shared/src/info/strip.ts`：显示角色由谁控制。
-- `frontend/town-2d/src/launcher/page.ts`：本阶段可先用 URL 参数模拟两个玩家，不做登录。
+- `frontend/town-shared/src/avatar/playerId.ts`：从 game.html 的 `?player=` 读取本页玩家标识（缺省 local），`shell/panels.ts` 传给控制器；两个浏览器各带不同值即可模拟两个玩家，launcher 页不生成该参数。
 
 ### 2.3 任务
 
@@ -236,7 +236,12 @@ host：
 ### 2.6 当前状态
 
 - T1.1 到 T1.7 的代码与自动化测试已完成并提交。
-- 待用户按 2.4 手工验收；验收通过后进入阶段 2。
+- 已知缺口（不阻塞阶段 2）：
+  - 断线超过 30 秒交还 AI 与心跳超时路径没有自动化测试，代码已实现。
+  - 双玩家互相交谈没有自动化测试；双玩家须在同一驻留处所才能开始交谈。
+  - 玩家列表消息推迟到阶段 4。
+  - 进镇前前端仍会暂停世界，阶段 2 处理。
+- 待用户最终统一手工验收。
 
 ### 2.5 风险
 
