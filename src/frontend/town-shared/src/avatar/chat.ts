@@ -21,7 +21,7 @@ interface Notices {
   results: ReadonlyMap<string, string>
   dismiss: (id: string) => void
   usage: () => void
-  settings: () => void
+  settings?: () => void
   localeName: (id: string) => string
   /** 约时间可选的见面地点 */
   places: { id: string; name: string }[]
@@ -56,7 +56,7 @@ function pauseNotice(notice: HTMLElement, notices: Notices) {
   if (notices.holds.length)
     notice.append(
       button('查看消耗', notices.usage),
-      button('前往设定（将离开化身）', notices.settings)
+      ...(notices.settings ? [button('前往设定（将离开化身）', notices.settings)] : [])
     )
 }
 

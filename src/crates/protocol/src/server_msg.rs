@@ -9,6 +9,15 @@ use crate::{
 };
 use serde::Serialize;
 
+/// 管理服务世界中，本次握手查到的玩家身份。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorldRole {
+    Admin,
+    Owner,
+    Member,
+}
+
 /// 运行世界的设定：世界观、模型与生理开关。线上按字段名字母序输出。
 #[derive(Debug, Clone, Serialize)]
 pub struct WorldSettingsView {
@@ -73,6 +82,8 @@ pub enum ServerMsg {
         map_hash: String,
         /// 多人联机：host 配了玩家 token 密钥，玩家连接带身份；新建角色走管理服务。
         multiplayer: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        role: Option<WorldRole>,
     },
     Players {
         players: Vec<PlayerView>,

@@ -44,6 +44,8 @@ export interface SettingsPage {
 }
 
 interface CenterDeps {
+  admin: boolean
+  canManage: boolean
   send: (obj: ClientMsg) => void
   onBack: () => void
   save: (command: SaveCommand, receipt: Receipt) => void
@@ -89,19 +91,20 @@ export function initSettingsCenter(deps: CenterDeps) {
     game: deps.game,
     openUsage: deps.openUsage,
   }
-  const providers = createProviderListPage({
-    ...pageDeps,
-    usersOf: (providerId) =>
-      residents.filter((r) => bindings.get(r.id)?.provider === providerId).map((r) => r.name),
-    onConfigured: (count, total) => nav?.setBadge('providers', `${count} / ${total}`),
-  })
+  const providers = deps.admin
+    ? createProviderListPage({
+        ...pageDeps,
+        usersOf: (providerId) =>
+          residents.filter((r) => bindings.get(r.id)?.provider === providerId).map((r) => r.name),
+        onConfigured: (count, total) => nav?.setBadge('providers', `${count} / ${total}`),
+      })
+    : null
   const pages: SettingsPage[] = [
-    providers,
-    createModelPage(pageDeps),
-    createLimitsPage(pageDeps, deps.townPrice),
+    ...(providers ? [providers, createModelPage(pageDeps)] : []),
+    ...(deps.canManage ? [createLimitsPage(pageDeps, deps.townPrice)] : []),
     createSoundPage(deps.game, deps.audio),
     createDisplayPage(deps.map, deps.game),
-    createTracePage(pageDeps),
+    ...(deps.admin ? [createTracePage(pageDeps)] : []),
   ]
   const inGroup = (group: SettingsPage['group']) => pages.filter((p) => p.group === group)
   nav = createSettingsNav(
@@ -109,7 +112,7 @@ export function initSettingsCenter(deps: CenterDeps) {
     { model: inGroup('model'), game: inGroup('game') },
     openPage
   )
-  providers.render()
+  providers?.render()
 
   let currentId = pages[0].id
   const pageOf = (id: string) => pages.find((p) => p.id === id)
@@ -123,7 +126,7 @@ export function initSettingsCenter(deps: CenterDeps) {
 
   function showPage(id: string) {
     // 别的页上「去配置此服务」：跳到模型服务页并点开那一行
-    if (id.startsWith('prov-')) {
+    if (providers && id.startsWith('prov-')) {
       providers.expand(id.slice('prov-'.length))
       id = providers.id
     }
@@ -172,7 +175,7 @@ export function initSettingsCenter(deps: CenterDeps) {
       residents = list.map((r) => ({ id: r.id, name: r.name }))
       const present = new Set(residents.map((r) => r.id))
       for (const id of bindings.keys()) if (!present.has(id)) bindings.delete(id)
-      providers.render()
+      providers?.render()
       if (visible()) requestBindings()
     },
     showPage,
@@ -199,7 +202,7 @@ export function initSettingsCenter(deps: CenterDeps) {
     handleMsg(msg: ServerMsg) {
       if (msg.type === 'agent_config') {
         bindings.set(msg.resident_id, msg.model_binding ?? null)
-        providers.render()
+        providers?.render()
       }
       for (const p of pages) p.handleMsg?.(msg)
     },

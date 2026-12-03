@@ -122,7 +122,9 @@ export function createAvatarPanels(ui: AvatarUI, deps: AvatarDeps, actions: Avat
         revision: a.revision,
         command: { operation, interaction_id: talk.id, message },
       })
-    if (!state.speed && holds.length) {
+    if (!state.speed && !deps.canManage) {
+      items.push(el('span', '世界已暂停，等待房主或管理员继续'))
+    } else if (!state.speed && holds.length) {
       // 和地图上的提示卡同一个说法和修法；几种原因同时出现时先修第一种
       const [first] = groupHolds(holds)
       const fix = first.copy.actions[0]
@@ -130,7 +132,8 @@ export function createAvatarPanels(ui: AvatarUI, deps: AvatarDeps, actions: Avat
         fixHold(fix.fix, first.holds[0].provider ?? '')
       )
       go.classList.add('main')
-      items.push(el('span', `已暂停：${first.copy.short}`), go)
+      items.push(el('span', `已暂停：${first.copy.short}`))
+      if (deps.admin || fix.fix === 'retry' || fix.fix === 'limits') items.push(go)
     } else if (!state.speed) {
       const resume = actionButton(
         state?.awaiting_arrival ? '等待到达 · 继续世界' : '继续世界',

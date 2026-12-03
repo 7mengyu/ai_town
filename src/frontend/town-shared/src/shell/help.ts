@@ -17,7 +17,7 @@ const KEYS: [string, string][] = [
 
 export function createMenuHelp(
   box: HTMLElement,
-  actions: { openGuide: () => void; resetTips: () => void },
+  actions: { openGuide?: () => void; resetTips: () => void },
   nav: {
     /** 回到菜单的格子 */
     back: () => void
@@ -37,7 +37,7 @@ export function createMenuHelp(
   function list() {
     box.replaceChildren(
       backTo('← 菜单', nav.back),
-      item('重新看开局向导', actions.openGuide),
+      ...(actions.openGuide ? [item('重新看开局向导', actions.openGuide)] : []),
       item('重新显示新手提示', actions.resetTips),
       // 手机没有键盘，不列按键
       ...(isCompact() ? [] : [button('按键说明', keys)])

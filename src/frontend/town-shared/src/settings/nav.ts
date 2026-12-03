@@ -33,7 +33,7 @@ export function createSettingsNav(
   const group = (label: string) => el('div', label, 'nav-group section-caption')
 
   root.replaceChildren(
-    group('模型'),
+    ...(sections.model.length ? [group('模型')] : []),
     ...sections.model.map(item),
     group('游戏'),
     ...sections.game.map(item)

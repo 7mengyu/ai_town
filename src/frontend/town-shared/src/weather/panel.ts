@@ -31,7 +31,8 @@ export function createWeatherPanel(
   send: (msg: ClientMsg) => void,
   map: GameMap,
   /** 游戏界面（3D 外壳，已不用）：和 2D 一样画像素天气图 */
-  _game: boolean
+  _game: boolean,
+  canManage: boolean
 ) {
   // 时钟牌最前面的天气图，点开换天气
   const trigger = document.createElement('button')
@@ -57,6 +58,7 @@ export function createWeatherPanel(
     <p class="weather-hint">关闭效果只改变画面，居民仍能感知天气。系统的“减少动态效果”设置也会生效。</p></fieldset>`
   document.body.append(dialog)
   const get = <T extends Element>(name: string) => query<T>(dialog, `[data-${name}]`)
+  get<HTMLFieldSetElement>('controls').hidden = !canManage
   const kind = get<HTMLSelectElement>('kind')
   for (const [value, label] of Object.entries(weatherLabels)) kind.add(new Option(label, value))
   let view: WeatherView | undefined
@@ -122,7 +124,7 @@ export function createWeatherPanel(
     }, 6000)
   }
   function submit(mode: 'fixed' | 'natural') {
-    if (!online || !ready || !view || pending) return
+    if (!canManage || !online || !ready || !view || pending) return
     pending = {
       type: 'set_weather',
       world_id: view.world_id,

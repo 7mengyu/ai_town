@@ -184,7 +184,7 @@ export function initInfoPanel(deps: InfoPanelDeps) {
   function syncAdjust() {
     const m = current
     const alive = !!m && m.kind === 'resident' && m.body?.life !== 'dead' && !!m.needs?.length
-    adjustBtn.hidden = !alive
+    adjustBtn.hidden = !alive || !deps.editor.canManage
     if (!alive && adjust.isOpen()) adjust.close()
     adjustBtn.disabled = worldSpeed > 0 && !adjust.isOpen()
     adjustBtn.title =
@@ -334,7 +334,10 @@ export function initInfoPanel(deps: InfoPanelDeps) {
       ? wait.label
         ? { label: wait.label, run: wait.run }
         : null
-      : agent.state === 'budget' || agent.state === 'unconfigured' || speed === 0
+      : !deps.editor.canManage ||
+          agent.state === 'budget' ||
+          agent.state === 'unconfigured' ||
+          speed === 0
         ? null
         : { label: '继续行动', run: deps.onResumeAgents }
     query<HTMLElement>(box, 'span').textContent = wait ? wait.text : `${m.name}停下了：${reason}`

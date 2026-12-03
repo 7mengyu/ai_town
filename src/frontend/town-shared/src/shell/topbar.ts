@@ -28,7 +28,8 @@ export function installSpeedBar(
   send: (msg: ClientMsg) => void,
   onChoose: (speed: number) => void,
   /** 运行时的世界速度 */
-  normalSpeed: number
+  normalSpeed: number,
+  canManage: boolean
 ) {
   const toggle = button('', () => (marked ? choose(0) : start()), 'speed-toggle')
   // 暂停时绿底白色三角，运行时白底两道；只画图标，说法放在悬停提示和读屏文字里
@@ -45,6 +46,7 @@ export function installSpeedBar(
   render(false)
   toggle.disabled = true
   function choose(speed: number) {
+    if (!canManage) return
     onChoose(speed)
     pending = { speed, until: performance.now() + CONFIRM_MS }
     mark(speed)
@@ -113,14 +115,18 @@ export function installBackToMaps(
   if (!(back instanceof HTMLButtonElement)) return
   // 按钮上的小字写进度：「保存后离开」→「保存中…」
   const note = back.querySelector('small')
+  if (selectedMap.canManage !== undefined && note) {
+    note.textContent = '离开世界'
+    back.title = '回到选择小镇，世界继续运行'
+  }
   const idle = note?.textContent ?? ''
   let closed = false
   back.onclick = async () => {
     if (!(await release())) return
     back.disabled = true
-    if (note) note.textContent = '保存中…'
+    if (note) note.textContent = selectedMap.canManage !== undefined ? '离开中…' : '保存中…'
     try {
-      await closeTown(selectedMap.id, selectedMap.lease)
+      await closeTown(selectedMap)
       closed = true
       location.assign(`./?map=${encodeURIComponent(selectedMap.id)}`)
     } catch (error) {
@@ -130,7 +136,7 @@ export function installBackToMaps(
     }
   }
   window.addEventListener('pagehide', () => {
-    if (!closed) void closeTown(selectedMap.id, selectedMap.lease, true).catch(() => {})
+    if (!closed) void closeTown(selectedMap, true).catch(() => {})
   })
   window.addEventListener('pageshow', (event) => {
     if (event.persisted) location.reload()

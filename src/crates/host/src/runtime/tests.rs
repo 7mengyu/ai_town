@@ -82,18 +82,30 @@ fn messages(socket: &mut WebSocket<TcpStream>) -> impl Iterator<Item = Value> + 
 #[test]
 fn same_tick_player_list_query_receives_final_empty_list() {
     let mut runtime = multiplayer_runtime();
+    let dir = std::env::temp_dir().join(format!("town-list-acl-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("users.json"),
+        r#"{"users":[{"id":"alpha","admin":true}]}"#,
+    )
+    .unwrap();
+    let access = crate::access::TownAccess {
+        root: dir.clone(),
+        town: "test-town".into(),
+    };
     let (clients, events, port) = network::listen(
         "127.0.0.1",
         0,
         None,
-        None,
+        Some("internal".into()),
         Some(KEY.into()),
+        Some(access),
         runtime.tape.clone(),
     )
     .unwrap();
-    let token = player_token::sign(KEY, "alpha", "玩家_甲", u64::MAX).unwrap();
+    let token = player_token::sign(KEY, "alpha", "玩家_甲", "test-town", u64::MAX).unwrap();
     let mut player = connect(port, &format!("?player={token}"));
-    let mut spectator = connect(port, "");
+    let mut spectator = connect(port, "?session=internal");
     let command = |runtime: &mut Runtime, socket: &mut WebSocket<TcpStream>, msg: Value| {
         socket.send(Message::Text(msg.to_string())).unwrap();
         runtime.network_command(events.recv_timeout(WAIT).unwrap(), &clients);
@@ -139,5 +151,7 @@ fn same_tick_player_list_query_receives_final_empty_list() {
         .take_while(|msg| msg["type"] != "world_settings")
         .filter(|msg| msg["type"] == "players")
         .collect();
+    fs::remove_file(dir.join("users.json")).unwrap();
+    fs::remove_dir(dir).unwrap();
     assert_eq!(pushes, [json!({"type":"players","players":[]})]);
 }

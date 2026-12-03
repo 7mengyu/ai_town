@@ -980,7 +980,13 @@ export type ServerMsg =
     }
   /** 连接后的第一条：客户端据此核对进的是哪个小镇、哪版地图；不是管理进程启动的小镇没有 town_id。
    *  多人联机（host 配了玩家 token 密钥）为 true，玩家新建角色走管理服务 */
-  | { type: 'world_identity'; town_id: string | null; map_hash: string; multiplayer: boolean }
+  | {
+      type: 'world_identity'
+      town_id: string | null
+      map_hash: string
+      multiplayer: boolean
+      role?: 'admin' | 'owner' | 'member'
+    }
   | { type: 'players'; players: PlayerView[] }
   | {
       type: 'chat_history'

@@ -10,15 +10,204 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const KEY: &str = "test-key-for-player-token-tests";
 // 固定样本由独立的 HMAC 实现生成，以免签发与验证同时出错时测试仍通过。
-const ALPHA: &str = "player-alpha.e78ea9e5aeb65fe794b2.9999999999.7e33cf8169e66a7523495bb47f083941fa53dfc1b0ace5f02aab125567a33999";
-const BETA: &str = "player-beta.42657461.9999999999.9a40c88a2b512cb49969e8130934753f658374e555e3af8c4e0595643c73a70e";
-const OBSERVER: &str = "player-observer.4f62736572766572.9999999999.a1d3b81b7dff77d74d235210d5ec635788efaf5dde5a622f7357478086e8e9de";
+const ALPHA: &str = "player-alpha.e78ea9e5aeb65fe794b2.test-town.9999999999.a6cca087be823319a6b0a3c801c1e0edab61efe29f9902087f328f4e4751676e";
+const BETA: &str = "player-beta.42657461.test-town.9999999999.658bac73e4a2626fb309fa7b3fb112731ec9000e8b764e14cddf89639cf4281b";
+const OBSERVER: &str = "player-observer.4f62736572766572.test-town.9999999999.3a2fa57f8bd327af2b5dc1099f05f79a0763387754bdd18e742c3fa37428cdbe";
 
 fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_secs()
+}
+
+#[test]
+fn managed_credentials_follow_the_town_across_resets() {
+    let mut town = players_town();
+    let mut internal = town.start();
+    let mut owner = connect_with_player(&internal, ALPHA).expect("已指派房主的本镇令牌应能进入");
+    let identity = until(&mut owner, |m| m["type"] == "world_identity");
+    assert_eq!(
+        identity["role"], "owner",
+        "重连时页面按本次握手的有效权限刷新"
+    );
+    let before = reply(
+        &mut internal,
+        json!({"type":"get_world_settings"}),
+        "world_settings",
+    );
+    reply(
+        &mut owner,
+        json!({"type":"reset_world","request_id":"owner-reset"}),
+        "world_reset",
+    );
+    let mut reopened = connect_with_player(&internal, ALPHA).expect("重置保留小镇成员身份");
+    let after = reply(
+        &mut reopened,
+        json!({"type":"get_world_settings"}),
+        "world_settings",
+    );
+    assert_ne!(before["state"]["world_id"], after["state"]["world_id"]);
+    let stale = reply(
+        &mut reopened,
+        json!({"type":"set_recording","request_id":"stale","world_id":before["state"]["world_id"],"enabled":true}),
+        "world_settings_saved",
+    );
+    assert_eq!(stale["ok"], false, "{stale}");
+}
+
+#[test]
+fn managed_town_rechecks_membership_and_account_state() {
+    let mut town = players_town();
+    let internal = town.start();
+    let other = player_token::sign(
+        KEY,
+        "player-alpha",
+        "Alpha",
+        "other-town",
+        unix_now() + 3600,
+    )
+    .unwrap();
+    assert!(connect_with_player(&internal, &other).is_err());
+    let unknown =
+        player_token::sign(KEY, "stranger", "Visitor", "test-town", unix_now() + 3600).unwrap();
+    assert!(connect_with_player(&internal, &unknown).is_err());
+    let mut member = connect_with_player(&internal, BETA).unwrap();
+    town.write(
+        "towns/test-town/members.json",
+        json!({"owner":null,"members":[]}),
+    );
+    assert!(connect_with_player(&internal, BETA).is_err());
+    let deadline = Instant::now() + WAIT;
+    while member.read().is_ok() {
+        assert!(Instant::now() < deadline, "移除成员应断开已在旁观的连接");
+    }
+    town.write(
+        "users.json",
+        json!({"users":[{"id":"player-admin","admin":true,"disabled":true}]}),
+    );
+    let admin =
+        player_token::sign(KEY, "player-admin", "Admin", "test-town", unix_now() + 3600).unwrap();
+    assert!(connect_with_player(&internal, &admin).is_err());
+}
+
+#[test]
+fn managed_world_commands_follow_current_owner_even_when_owner_leaves() {
+    let mut town = players_town();
+    let mut internal = town.start();
+    let mut owner = connect_with_player(&internal, ALPHA).unwrap();
+    let mut member = connect_with_player(&internal, BETA).unwrap();
+    let state = reply(
+        &mut internal,
+        json!({"type":"get_world_settings"}),
+        "world_settings",
+    );
+    let command = json!({"type":"set_strangers","request_id":"setting","world_id":state["state"]["world_id"],"enabled":true});
+    assert_eq!(
+        reply(&mut owner, command.clone(), "world_settings_saved")["ok"],
+        true
+    );
+    drop(owner);
+    assert_eq!(
+        reply(&mut member, command.clone(), "world_settings_saved")["ok"],
+        false
+    );
+    send(
+        &mut member,
+        json!({"type":"reset_world","request_id":"member-reset"}),
+    );
+    assert_eq!(
+        until(&mut member, |m| m["type"] == "world_reset"
+            || m["type"] == "error")["type"],
+        "error"
+    );
+    send(
+        &mut member,
+        json!({"type":"set_speed","speed":1,"request_id":"member-speed"}),
+    );
+    send(&mut member, json!({"type":"get_players"}));
+    assert!(received_until(&mut member, |m| m["type"] == "players")
+        .iter()
+        .any(|m| m["request_id"] == "member-speed" && m["type"] == "error"));
+    let mut admin = connect_player(&internal, KEY, "player-admin");
+    assert_eq!(
+        reply(&mut admin, command.clone(), "world_settings_saved")["ok"],
+        true
+    );
+    let mut old_owner = connect_with_player(&internal, ALPHA).unwrap();
+    town.write(
+        "towns/test-town/members.json",
+        json!({"owner":"player-beta","members":[{"user":"player-alpha"},{"user":"player-beta"}]}),
+    );
+    assert_eq!(
+        reply(&mut old_owner, command, "world_settings_saved")["ok"],
+        false
+    );
+}
+
+#[test]
+fn managed_models_are_admin_only_and_replies_stay_private() {
+    let mut town = players_town();
+    let internal = town.start();
+    let mut owner = connect_with_player(&internal, ALPHA).unwrap();
+    let mut admin = connect_player(&internal, KEY, "player-admin");
+    assert_eq!(
+        reply(
+            &mut admin,
+            json!({"type":"get_model_config"}),
+            "model_config"
+        )["type"],
+        "model_config"
+    );
+    send(&mut owner, json!({"type":"get_model_config"}));
+    assert_eq!(
+        until(&mut owner, |m| m["type"] == "error"
+            || m["type"] == "model_config")["type"],
+        "error"
+    );
+    let provider = json!({"id":"fixture","name":"Fixture","base_url":"http://127.0.0.1:1"});
+    for command in [
+        json!({"type":"restart_builtin_model","request_id":"denied"}),
+        json!({"type":"test_model_connection","request_id":"denied","provider":provider,"model":"fixture"}),
+    ] {
+        send(&mut owner, command);
+        assert_eq!(
+            until(&mut owner, |m| m["request_id"] == "denied")["type"],
+            "error"
+        );
+    }
+    let save = json!({"type":"set_model_config","request_id":"save","providers":[provider],"keys":[{"provider":"fixture","api_key":"test-only-fixture-key"}],"active":null});
+    send(&mut owner, save.clone());
+    assert_eq!(
+        until(&mut owner, |m| m["request_id"] == "save")["ok"]
+            .as_bool()
+            .unwrap_or(false),
+        false
+    );
+    assert!(!town.dir.join("config/providers.json").exists());
+    assert!(!town.dir.join("config/credentials.json").exists());
+    assert_eq!(reply(&mut admin, save, "config_saved")["ok"], true);
+    until(&mut admin, |m| m["type"] == "world_settings");
+    assert!(town.dir.join("config/providers.json").is_file());
+    assert!(fs::read_to_string(town.dir.join("config/credentials.json"))
+        .unwrap()
+        .contains("test-only-fixture-key"));
+    let received = received_until(&mut owner, |m| m["type"] == "world_settings");
+    assert!(
+        received.iter().all(|m| m["type"] != "model_config"),
+        "普通连接不应收到配置广播"
+    );
+    let mut admin = connect_player(&internal, KEY, "player-admin");
+    town.write(
+        "users.json",
+        json!({"users":[{"id":"player-admin","admin":false}]}),
+    );
+    send(&mut admin, json!({"type":"get_model_config"}));
+    assert_eq!(
+        until(&mut admin, |m| m["type"] == "error"
+            || m["type"] == "model_config")["type"],
+        "error"
+    );
 }
 
 /// Connect to the same host with a player token query parameter.
@@ -76,13 +265,11 @@ fn anonymous_connection_works_with_player_token_key() {
 /// A valid player token connects and the connection can receive data.
 #[test]
 fn valid_player_token_connects() {
-    let mut town = Town::new();
-    town.persistent = false;
-    town.setup = false;
-    town.args = vec!["--player-token-key".into(), KEY.into()];
+    let mut town = players_town();
     let ws = town.start();
 
-    let token = player_token::sign(KEY, "test-player-1", "Test1", unix_now() + 3600).unwrap();
+    let token =
+        player_token::sign(KEY, "player-alpha", "Test1", "test-town", unix_now() + 3600).unwrap();
     let mut ws2 = connect_with_player(&ws, &token).expect("valid player token should connect");
 
     // Should be able to ask for world settings
@@ -97,13 +284,11 @@ fn valid_player_token_connects() {
 /// An invalid signature (tampered) should be rejected with 403.
 #[test]
 fn bad_signature_is_rejected() {
-    let mut town = Town::new();
-    town.persistent = false;
-    town.setup = false;
-    town.args = vec!["--player-token-key".into(), KEY.into()];
+    let mut town = players_town();
     let ws = town.start();
 
-    let token = player_token::sign(KEY, "test-player-1", "Test1", unix_now() + 3600).unwrap();
+    let token =
+        player_token::sign(KEY, "player-alpha", "Test1", "test-town", unix_now() + 3600).unwrap();
     // Corrupt the signature by flipping the last hex char
     let mut chars: Vec<char> = token.chars().collect();
     let last = chars.len() - 1;
@@ -117,17 +302,15 @@ fn bad_signature_is_rejected() {
 /// An expired token should be rejected with 403.
 #[test]
 fn expired_token_is_rejected() {
-    let mut town = Town::new();
-    town.persistent = false;
-    town.setup = false;
-    town.args = vec!["--player-token-key".into(), KEY.into()];
+    let mut town = players_town();
     let ws = town.start();
 
     // Token that expired 1 hour ago
     let token = player_token::sign(
         KEY,
-        "test-player-1",
+        "player-alpha",
         "Test1",
+        "test-town",
         unix_now().saturating_sub(3600),
     )
     .unwrap();
@@ -138,10 +321,7 @@ fn expired_token_is_rejected() {
 /// A malformed player token should be rejected.
 #[test]
 fn malformed_player_token_is_rejected() {
-    let mut town = Town::new();
-    town.persistent = false;
-    town.setup = false;
-    town.args = vec!["--player-token-key".into(), KEY.into()];
+    let mut town = players_town();
     let ws = town.start();
 
     let result = connect_with_player(&ws, "garbage");
@@ -152,14 +332,11 @@ fn malformed_player_token_is_rejected() {
 /// A valid player token with a wrong session should still connect.
 #[test]
 fn player_token_takes_precedence_over_session() {
-    let mut town = Town::new();
-    town.persistent = false;
-    town.setup = false;
-    town.args = vec!["--player-token-key".into(), KEY.into()];
+    let mut town = players_town();
     let ws = town.start();
 
     let token =
-        player_token::sign(KEY, "test-player-precedence", "Test1", unix_now() + 3600).unwrap();
+        player_token::sign(KEY, "player-alpha", "Test1", "test-town", unix_now() + 3600).unwrap();
     // Both params present; player should win even with wrong session
     let mut ws2 = connect_with_both(&ws, &token, "wrong-session")
         .expect("player token should take precedence");
@@ -190,9 +367,7 @@ fn old_anonymous_path_unchanged_without_player_key() {
 /// 附身归属写的是 token 里的玩家 id，不是 host 内部的连接编号。
 #[test]
 fn player_token_binds_possession_ownership_to_player_identity() {
-    let mut town = Town::new();
-    town.args = map_args(MAP_2D);
-    town.args.extend(["--player-token-key".into(), KEY.into()]);
+    let mut town = players_town();
     let mut host_ws = town.start();
     let resident = join_id(&mut host_ws, "tpl_a");
 
@@ -239,13 +414,23 @@ fn nickname_claim_cannot_be_changed_without_resigning() {
 fn non_hex_player_signature_is_rejected() {
     let (claims, _) = ALPHA.rsplit_once('.').unwrap();
     let invalid = format!("{claims}.{}", "z".repeat(64));
-    assert!(player_token::verify(KEY, &invalid, unix_now()).is_none());
+    assert!(player_token::verify(KEY, &invalid, "test-town", unix_now()).is_none());
 }
 
 fn players_town() -> Town {
     let mut town = Town::new();
     town.args = map_args(MAP_2D);
     town.args.extend(["--player-token-key".into(), KEY.into()]);
+    town.configure_members(
+        "test-town",
+        "player-alpha",
+        &[
+            "player-alpha",
+            "player-beta",
+            "player-observer",
+            "player-admin",
+        ],
+    );
     town.session = Some("players-test-session".into());
     town
 }
@@ -448,14 +633,14 @@ fn player_list_updates_when_a_controlled_character_dies() {
 /// 玩家 A 的恢复凭据被玩家 B 的连接使用时应被拒绝；A 自己重连仍可接回。
 #[test]
 fn resume_token_belongs_to_the_player_who_held_the_control() {
-    let mut town = Town::new();
-    town.args = map_args(MAP_2D);
-    town.args.extend(["--player-token-key".into(), KEY.into()]);
+    let mut town = players_town();
     let mut host_ws = town.start();
     let resident = join_id(&mut host_ws, "tpl_a");
 
-    let alpha = player_token::sign(KEY, "player-alpha", "Alpha", unix_now() + 3600).unwrap();
-    let beta = player_token::sign(KEY, "player-beta", "Beta", unix_now() + 3600).unwrap();
+    let alpha =
+        player_token::sign(KEY, "player-alpha", "Alpha", "test-town", unix_now() + 3600).unwrap();
+    let beta =
+        player_token::sign(KEY, "player-beta", "Beta", "test-town", unix_now() + 3600).unwrap();
     let mut ws_alpha = connect_with_player(&host_ws, &alpha).expect("玩家 A 应能连接");
     let base = state(&mut ws_alpha);
     let possessed = command(

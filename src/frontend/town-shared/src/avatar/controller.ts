@@ -42,7 +42,9 @@ export interface AvatarDeps {
   collapseInfo: () => void
   /** 面板里「查看消耗」「设定」等链接 */
   openUsage: () => void
-  openSettings: () => void
+  canManage: boolean
+  admin: boolean
+  openSettings?: () => void
   /** 全镇暂停时操作条上的修复按钮，和地图上的提示卡同一个动作 */
   fixHold: (fix: HoldFix, provider: string) => void
   /** 本页扮演的玩家：URL 参数 player，缺省 local；租约令牌按它分开 */

@@ -428,6 +428,7 @@ pub fn server_samples() -> Vec<ServerMsg> {
             town_id: Some("default-town".into()),
             map_hash: "abc".into(),
             multiplayer: true,
+            role: Some(WorldRole::Owner),
         },
         ServerMsg::Players {
             players: vec![PlayerView {

@@ -59,7 +59,7 @@ const REOPEN_AFTER = 2
 export function createConnection(
   url: string,
   events: ConnectionEvents,
-  identity?: { townId: string; mapHash: string },
+  identity?: { townId: string; mapHash: string; role?: string },
   reopen?: () => Promise<string>
 ) {
   let endpoint = url
@@ -170,6 +170,12 @@ export function createConnection(
           stopped = true
           ws?.close()
           events.local('地图与世界身份不一致，请返回小镇列表重新进入', true)
+          return
+        }
+        if (identity.role && message.role !== identity.role) {
+          stopped = true
+          ws?.close()
+          location.reload()
           return
         }
         verified = true

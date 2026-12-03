@@ -229,7 +229,7 @@ pub enum ClientMsg {
         resident: String,
         model: ModelChoice,
     },
-    /// 重启内置模型的服务，换上刚下好的新版（回 ConfigSaved，再广播 ModelConfig）
+    /// 重启内置模型的服务，换上刚下好的新版（回 ConfigSaved，再回当前 ModelConfig）
     RestartBuiltinModel {
         request_id: String,
     },

@@ -288,12 +288,15 @@ fn api(app: &App, req: &Request, rest: &str, get: bool) -> Result<Response, ApiE
             app.refuse_displaced(id, automatic)?;
             app.make_room(id)?;
             let _serial = app.town_lock(id);
-            ok(app.hosts.open(
+            let mut opened = app.hosts.open(
                 &app.storage,
                 id,
                 &user,
                 req.header("host").unwrap_or_default(),
-            )?)
+            )?;
+            opened["canManage"] = json!(app.members.can_manage(id, &user)?);
+            opened["admin"] = json!(user.admin);
+            ok(opened)
         }
         (false, "close") => {
             let lease = body(req)?["lease"].as_str().map(str::to_owned);

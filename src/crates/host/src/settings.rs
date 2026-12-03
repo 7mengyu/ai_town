@@ -343,11 +343,22 @@ impl Runtime {
         }
     }
 
+    fn publish_model_config(&self, outcome: Outcome) -> Outcome {
+        if self.multiplayer {
+            outcome.and_reply(self.model_config_msg())
+        } else {
+            outcome.and_all(self.model_config_msg())
+        }
+    }
+
     /// 换上小镇开着时下好的内置模型新版：停掉服务，下一次请求用新文件重新起。
     pub(crate) fn restart_builtin_model(&mut self, request_id: String) -> Outcome {
         builtin::restart();
-        Outcome::reply(config_saved(request_id, Ok(()), "已换上新版内置模型"))
-            .and_all(self.model_config_msg())
+        self.publish_model_config(Outcome::reply(config_saved(
+            request_id,
+            Ok(()),
+            "已换上新版内置模型",
+        )))
     }
 
     /// 回读前先从磁盘重读：首页「设定」可能刚连上了模型
@@ -436,9 +447,12 @@ impl Runtime {
             Ok(()) => {
                 self.driver
                     .set_target(&self.settings.providers, &self.settings.credentials);
-                Outcome::reply(config_saved(request_id, Ok(()), "配置已保存"))
-                    .and_all(self.model_config_msg())
-                    .and_all(self.world_settings_msg())
+                self.publish_model_config(Outcome::reply(config_saved(
+                    request_id,
+                    Ok(()),
+                    "配置已保存",
+                )))
+                .and_all(self.world_settings_msg())
             }
             Err(error) => Outcome::reply(config_saved(request_id, Err(error), "")),
         }

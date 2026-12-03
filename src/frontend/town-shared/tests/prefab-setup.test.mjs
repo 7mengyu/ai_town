@@ -23,7 +23,15 @@ async function until(predicate, description) {
 }
 
 // 只替换浏览器 DOM/画像，不替换开局、世界设定、选择控件或任何持久化规则。
-function page(prefab, endpoint, modelOptions = [], interruptKind, beforeCut, ordinary = false) {
+function page(
+  prefab,
+  endpoint,
+  modelOptions = [],
+  interruptKind,
+  beforeCut,
+  ordinary = false,
+  access = {}
+) {
   class Element {
     children = []
     attributes = new Map()
@@ -201,11 +209,15 @@ function page(prefab, endpoint, modelOptions = [], interruptKind, beforeCut, ord
   })
   const registry = load('shell/panel.ts').createPanelRegistry()
   registry.add(setup.panel, guide.panel, worldSettings)
-  load('shell/firstRun.ts').installFirstRun(worldSettings, () => {
-    firstRuns++
-    if (ordinary) guide.open(load('mobile/guide.ts').guideDone() ? 2 : 0)
-    else setup.open(fixture)
-  })
+  load('shell/firstRun.ts').installFirstRun(
+    worldSettings,
+    (route) => {
+      firstRuns++
+      if (route === 'guide') guide.open(load('mobile/guide.ts').guideDone() ? 2 : 0)
+      else setup.open(fixture)
+    },
+    { ...access, prefab: !ordinary }
+  )
   function deliver(message) {
     registry.dispatch(message)
   }
@@ -628,6 +640,29 @@ test(
     }
   }
 )
+
+test('多人管理员与房主首次进入普通小镇可直接填写世界观，预制小镇保留开局入口', () => {
+  // 管理服务对管理员、房主都返回 canManage，开局只依赖这个本镇权限。
+  for (const ordinary of [true, false]) {
+    const p = page(undefined, undefined, [], undefined, undefined, ordinary, {
+      multiplayer: true,
+      canManage: true,
+    })
+    try {
+      p.connect()
+      p.deliver({
+        type: 'world_settings',
+        state: { world_id: 'first', revision: 0, ready: false, worldview: '' },
+      })
+      assert.equal(p.body.querySelector('#world-setup').open, ordinary)
+      assert.equal(p.firstRuns(), ordinary ? 0 : 1)
+      assert.equal(p.guide.isOpen(), false)
+      assert.ok(p.sent.every((m) => m.type !== 'get_model_config'))
+    } finally {
+      p.close()
+    }
+  }
+})
 
 test('普通向导完成、跳过和保存中重置都恢复入口，同世界重连保留当前步骤', async () => {
   const p = page(undefined, undefined, [], undefined, undefined, true)

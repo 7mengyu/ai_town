@@ -136,21 +136,7 @@ impl Hosts {
                 record.lease = lease.clone();
             }
             verify(&endpoint, id, &map.hash)?;
-            // Generate a player-specific endpoint for this user (no session param)
-            let expires = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0)
-                + 3600;
-            let player_token = host::player_token::sign(
-                &self.player_token_key,
-                &player.id,
-                &player.nickname,
-                expires,
-            )
-            .map_err(ApiError::bad)?;
-            // Frontend endpoint uses only ?player= (no session)
-            let front_endpoint = browser_endpoint(host, port, &player_token);
+            let front_endpoint = self.player_endpoint(id, host, port, player)?;
             return info(
                 storage,
                 id,
@@ -201,6 +187,7 @@ impl Hosts {
         }
         let mut child = host::process::no_console(&mut command)
             .current_dir(&self.app)
+            .env("TOWN_ACCESS_ROOT", &storage.root)
             .env("AI_TOWN_CONFIG", &self.config)
             .env("AI_TOWN_LOG_DIR", dir.join("logs"))
             .stdin(Stdio::piped())
@@ -242,22 +229,7 @@ impl Hosts {
             }
             std::thread::sleep(Duration::from_millis(80));
         };
-        // Generate player token for frontend (no session param)
-        let expires = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0)
-            + 3600;
-        let player_token = host::player_token::sign(
-            &self.player_token_key,
-            &player.id,
-            &player.nickname,
-            expires,
-        )
-        .map_err(ApiError::bad)?;
-        // Frontend endpoint uses only ?player= (no session);
-        // internal Record.endpoint keeps ?session= for management paths.
-        let front_endpoint = browser_endpoint(host, port, &player_token);
+        let front_endpoint = self.player_endpoint(id, host, port, player)?;
         self.running.lock().unwrap().insert(
             id.to_owned(),
             Record {
@@ -287,6 +259,30 @@ impl Hosts {
             let _ = self.close(id);
         }
         opened
+    }
+
+    /// 令牌的 world_id 绑定成员所属的小镇。存档重置会更换 population.world_id，成员授权仍属于同一个镇。
+    fn player_endpoint(
+        &self,
+        id: &str,
+        host: &str,
+        port: u16,
+        player: &User,
+    ) -> Result<String, ApiError> {
+        let expires = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|e| ApiError::bad(e.to_string()))?
+            .as_secs()
+            + 3600;
+        let token = host::player_token::sign(
+            &self.player_token_key,
+            &player.id,
+            &player.nickname,
+            id,
+            expires,
+        )
+        .map_err(ApiError::bad)?;
+        Ok(browser_endpoint(host, port, &token))
     }
 
     /// 这次打开的凭证还是不是最新的

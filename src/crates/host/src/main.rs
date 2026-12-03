@@ -10,6 +10,7 @@
 //! 1 现实秒推进 speed 个模拟分钟；不指定 speed 时沿用存档值。
 //! 启动阶段的错误（配置损坏、存档不匹配）打印后退出；运行中的客户端命令不会让进程退出。
 
+mod access;
 mod avatar;
 mod join;
 mod library_commands;
@@ -255,6 +256,14 @@ fn build_runtime(
         connection_players: std::collections::BTreeMap::new(),
         published_players: Some(Vec::new()),
         multiplayer: args.player_token_key.is_some(),
+        access: args
+            .town_id
+            .clone()
+            .zip(std::env::var_os("TOWN_ACCESS_ROOT"))
+            .map(|(town, root)| access::TownAccess {
+                root: PathBuf::from(root),
+                town,
+            }),
     })
 }
 
@@ -291,19 +300,21 @@ fn serve(mut runtime: Runtime, args: &Args, map_hash: String) -> Result<(), Host
     let identity = protocol::ServerMsg::WorldIdentity {
         town_id: args.town_id.clone(),
         map_hash,
+        role: None,
         multiplayer: args.player_token_key.is_some(),
     };
     // 经 Value 输出，键按字母序，与握手和就绪文件里原来的裸 JSON 逐字节相同。
-    let identity =
+    let ready_identity =
         serde_json::to_value(&identity).map_err(|e| HostError::Runtime(e.to_string()))?;
     // 只有管理进程启动的小镇（带 town_id）在握手后先发世界身份。
-    let greeting = args.town_id.is_some().then(|| identity.to_string());
+    let greeting = args.town_id.is_some().then_some(identity);
     let (clients, commands, port) = network::listen(
         &args.bind,
         args.port,
         greeting,
         args.connection_token.clone(),
         args.player_token_key.clone(),
+        runtime.access.clone(),
         runtime.tape.clone(),
     )?;
     runtime.resume_recording();
@@ -314,7 +325,7 @@ fn serve(mut runtime: Runtime, args: &Args, map_hash: String) -> Result<(), Host
         .transpose()
         .map_err(|e| HostError::Runtime(format!("启动关闭通道失败：{e}")))?;
     if let Some(path) = &args.ready_file {
-        let ready = serde_json::json!({"pid":std::process::id(),"port":port,"identity":identity,
+        let ready = serde_json::json!({"pid":std::process::id(),"port":port,"identity":ready_identity,
             "shutdown_port":control.as_ref().map(|c| c.port)});
         host::persistence::atomic_write(path, ready.to_string().as_bytes())?;
     }

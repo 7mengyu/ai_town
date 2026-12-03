@@ -32,7 +32,7 @@ export function createNotices(
   host: HTMLElement,
   onView: (residentId: string) => void,
   /** 暂停卡上的修复按钮；provider 是受影响村民用的服务名 */
-  onFix: (fix: HoldFix, provider: string) => void,
+  onFix: ((fix: HoldFix, provider: string) => void) | undefined,
   revive?: Revive
 ) {
   const stack = el('div', '', 'town-notices')
@@ -74,9 +74,10 @@ export function createNotices(
     if (details.length) body.append(detailsOf([...new Set(details)].join('\n')))
     const actions = el('div', '', 'notice-actions')
     const provider = n.items[0].holdProvider ?? ''
-    copy.actions.forEach((a, i) =>
-      actions.append(button(a.label, () => onFix(a.fix, provider), i === 0 ? 'primary' : ''))
-    )
+    if (onFix)
+      copy.actions.forEach((a, i) =>
+        actions.append(button(a.label, () => onFix(a.fix, provider), i === 0 ? 'primary' : ''))
+      )
     actions.append(button('关闭', () => close(n), 'ui-btn ghost'))
     body.append(actions)
     box.append(body)

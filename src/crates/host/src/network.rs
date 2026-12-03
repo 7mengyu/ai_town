@@ -1,8 +1,8 @@
 //! WebSocket 会话与广播。只传输消息，不读取或修改运行配置。
-use crate::avatar::Controls;
+use crate::{access::TownAccess, avatar::Controls};
 use host::{player_token::PlayerIdentity, recording::Tape, HostError};
 use kernel::World;
-use protocol::{ClientMsg, EventInfo, RosterLocale, ServerMsg};
+use protocol::{ClientMsg, EventInfo, RosterLocale, ServerMsg, WorldRole as Role};
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -108,9 +108,10 @@ const COMMAND_QUEUE: usize = 256;
 pub(crate) fn listen(
     bind: &str,
     port: u16,
-    greeting: Option<String>,
+    greeting: Option<ServerMsg>,
     token: Option<String>,
     player_token_key: Option<String>,
+    access: Option<TownAccess>,
     tape: Tape,
 ) -> Result<(Clients, Receiver<NetworkEvent>, u16), HostError> {
     let peers: Peers = Arc::new(Mutex::new(BTreeMap::new()));
@@ -123,21 +124,22 @@ pub(crate) fn listen(
         .port();
     println!("[host] ws://{bind}:{actual_port}/");
     let accepted = peers.clone();
-    let welcome = Arc::new((token, greeting, player_token_key));
+    let welcome = Arc::new((token, greeting, player_token_key, access));
     thread::spawn(move || {
         for (id, stream) in (1..).zip(listener.incoming().flatten()) {
             let (welcome, peers, to_sim) = (welcome.clone(), accepted.clone(), to_sim.clone());
             // 从握手起，每条连接都在自己的线程里：握手慢的客户端只占着自己，不挡住后面来的连接。
             let spawned = thread::Builder::new().spawn(move || {
-                let (token, greeting, player_token_key) = &*welcome;
+                let (token, greeting, player_token_key, access) = &*welcome;
                 let Ok(socket) = stream.try_clone() else {
                     return;
                 };
-                let Some((ws, player, trusted)) = handshake(
+                let Some((ws, player, trusted, role)) = handshake(
                     stream,
                     token.as_deref(),
                     player_token_key.as_deref(),
-                    greeting.as_deref(),
+                    greeting.as_ref(),
+                    access.as_ref(),
                 ) else {
                     return;
                 };
@@ -150,7 +152,17 @@ pub(crate) fn listen(
                         inputs: Vec::new(),
                     },
                 );
-                serve_connection(ws, rx, to_sim.clone(), id, player, trusted, &peers);
+                serve_connection(
+                    ws,
+                    rx,
+                    to_sim.clone(),
+                    id,
+                    player,
+                    trusted,
+                    &peers,
+                    access.as_ref(),
+                    role,
+                );
                 peers.lock().unwrap().remove(&id);
                 let _ = to_sim.send(NetworkEvent::Disconnected(id));
             });
@@ -164,14 +176,20 @@ pub(crate) fn listen(
 
 /// 握手：校验会话标识与玩家 token，成功后先发世界身份。任何一步失败都丢弃这条连接。
 /// 握手请求照 HANDSHAKE_WAIT 等；握完把读等待换成 READ_WAIT，再交给 serve_connection。
-/// 返回 (WebSocket, 玩家身份, 是否受信)。玩家 token 验证通过时返回玩家身份，否则为 None；
+/// 玩家 token 验证通过时返回玩家身份和当前角色；
 /// 受信表示配了玩家 token 密钥、这条连接没带玩家 token，且会话校验通过（管理服务的内部连接）。
 fn handshake(
     stream: TcpStream,
     token: Option<&str>,
     player_token_key: Option<&str>,
-    greeting: Option<&str>,
-) -> Option<(WebSocket<TcpStream>, Option<PlayerIdentity>, bool)> {
+    greeting: Option<&ServerMsg>,
+    access: Option<&TownAccess>,
+) -> Option<(
+    WebSocket<TcpStream>,
+    Option<PlayerIdentity>,
+    bool,
+    Option<Role>,
+)> {
     stream.set_nodelay(true).ok();
     stream.set_read_timeout(Some(HANDSHAKE_WAIT)).ok();
     stream.set_write_timeout(Some(WRITE_TIMEOUT)).ok();
@@ -183,14 +201,20 @@ fn handshake(
         .unwrap_or(0);
     let mut player = None;
     let mut trusted = false;
+    let mut role = None;
     let mut ws = tungstenite::accept_hdr(stream, |request: &Request, response: Response| {
         let query = request.uri().query().unwrap_or("");
         // Check player token first (takes precedence)
         if let Some(player_value) = query.split('&').find_map(|p| p.strip_prefix("player=")) {
-            if let Some(ref k) = key {
-                if let Some(identity) = host::player_token::verify(k, player_value, now) {
-                    player = Some(identity);
-                    return Ok(response);
+            if let (Some(k), Some(access)) = (&key, access) {
+                if let Some(identity) =
+                    host::player_token::verify(k, player_value, &access.town, now)
+                {
+                    role = access.role(&identity);
+                    if role.is_some() {
+                        player = Some(identity);
+                        return Ok(response);
+                    }
                 }
             }
             // Player token provided but invalid or no key configured
@@ -201,7 +225,7 @@ fn handshake(
         }
         // Fall back to session token compat
         let valid = match &expected {
-            None => true,
+            None => key.is_none() || (access.is_none() && greeting.is_none()),
             Some(expected) => query.split('&').any(|part| part == expected),
         };
         if valid {
@@ -217,12 +241,20 @@ fn handshake(
     .ok()?;
     // 换不回短等待的连接不能用：往后每读一次都要等满握手的时限，广播跟着晚到。
     ws.get_ref().set_read_timeout(Some(READ_WAIT)).ok()?;
-    if let Some(greeting) = greeting {
-        if ws.send(Message::Text(greeting.into())).is_err() {
+    if let Some(mut greeting) = greeting.cloned() {
+        if let ServerMsg::WorldIdentity { role: current, .. } = &mut greeting {
+            *current = role;
+        }
+        if ws
+            .send(Message::Text(
+                serde_json::to_value(&greeting).ok()?.to_string(),
+            ))
+            .is_err()
+        {
             return None;
         }
     }
-    Some((ws, player, trusted))
+    Some((ws, player, trusted, role))
 }
 
 /// 一条连接：把广播队列全部发出，再读一条客户端命令（超时即过），直到任一方向断开。
@@ -234,8 +266,19 @@ fn serve_connection(
     player: Option<PlayerIdentity>,
     trusted: bool,
     peers: &Peers,
+    access: Option<&TownAccess>,
+    role: Option<Role>,
 ) {
+    let mut checked = Instant::now();
     loop {
+        if checked.elapsed() >= Duration::from_secs(1) {
+            if let (Some(access), Some(player)) = (access, player.as_ref()) {
+                if access.role(player) != role {
+                    return;
+                }
+            }
+            checked = Instant::now();
+        }
         loop {
             match rx.try_recv() {
                 Ok(msg) => {

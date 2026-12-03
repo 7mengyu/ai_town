@@ -41,6 +41,8 @@ export interface CardPageDeps {
 }
 
 export interface CardEditorDeps {
+  canManage: boolean
+  admin: boolean
   send: (msg: ClientMsg) => void
   save: (command: SaveCommand, receipt: Receipt) => void
   /** 打开右上角的设定，停在某一页 */
@@ -58,9 +60,14 @@ export function createCardTabs(
     reveal: () => void
   }
 ) {
+  const allowed = (tab?: string) =>
+    tab === 'model' ? deps.admin : tab === 'status' || deps.canManage
   const tabButtons = [
     ...query(panel, '#info-tabs').querySelectorAll<HTMLButtonElement>('[data-tab]'),
-  ]
+  ].filter((b) => {
+    b.hidden = !allowed(b.dataset.tab)
+    return !b.hidden
+  })
   const host = query(panel, '#info-tab-page')
   const label = el('span')
   const edit = button('编辑', () => startEditing(), 'card-adjust')
@@ -171,7 +178,7 @@ export function createCardTabs(
     render()
   }
   function show(next: CardTab) {
-    if (next === tab) return
+    if (next === tab || !allowed(next)) return
     const wasWide = wide()
     tab = next
     editing = false

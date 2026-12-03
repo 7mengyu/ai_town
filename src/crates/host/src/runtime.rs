@@ -18,7 +18,10 @@ use host::{
     world_settings::valid_speed, HostError,
 };
 use kernel::World;
-use protocol::{Alert, ClientMsg, ContentCommand, EventInfo, PlayerView, ServerMsg, WeatherCode};
+use protocol::{
+    Alert, ClientMsg, ContentCommand, EventInfo, PlayerView, ServerMsg, WeatherCode,
+    WorldRole as Role,
+};
 use std::collections::BTreeMap;
 
 pub(crate) struct Runtime {
@@ -54,6 +57,7 @@ pub(crate) struct Runtime {
     pub(crate) published_players: Option<Vec<PlayerView>>,
     /// 多人联机：host 配了玩家 token 密钥；玩家连接不能直接改角色库或新建居民
     pub multiplayer: bool,
+    pub access: Option<crate::access::TownAccess>,
 }
 
 /// 一条消息发给谁。
@@ -122,11 +126,11 @@ impl Runtime {
         clients: &Clients,
     ) {
         let request_id = msg.request_id().map(str::to_owned);
-        let outcome = match self.gate(&msg) {
+        let outcome = match self
+            .permission(connection, trusted, &msg)
+            .or_else(|| self.gate(&msg))
+        {
             Some(rejection) => Outcome::reply(rejection),
-            None if self.rejects_player_library(connection, &msg) => {
-                Outcome::reply(self.rejection(&msg, PLAYER_LIBRARY_MESSAGE))
-            }
             None => self.dispatch(msg, connection, trusted, clients),
         };
         let reply = |message: &mut ServerMsg| {
@@ -180,17 +184,94 @@ impl Runtime {
         None
     }
 
-    /// 多人联机里，带玩家身份的连接不能直接改角色库或新建居民；没有玩家身份的受信连接照常可用。
-    fn rejects_player_library(&self, connection: u64, msg: &ClientMsg) -> bool {
-        self.multiplayer
-            && self.connection_players.contains_key(&connection)
-            && matches!(
-                msg,
-                ClientMsg::JoinResident { .. }
-                    | ClientMsg::SaveResidentTemplate { .. }
-                    | ClientMsg::GenerateResidentTemplate { .. }
-                    | ClientMsg::ArchiveResidentTemplate { .. }
-            )
+    /// 管理命令执行前重读管理服务的授权，已连接的旧房主和被降级的管理员也受约束。
+    fn permission(&self, connection: u64, trusted: bool, msg: &ClientMsg) -> Option<ServerMsg> {
+        if !self.multiplayer || trusted {
+            return None;
+        }
+        let admin_only = match msg {
+            ClientMsg::GetModelConfig
+            | ClientMsg::SetModelConfig { .. }
+            | ClientMsg::TestModelConnection { .. }
+            | ClientMsg::RestartBuiltinModel { .. }
+            | ClientMsg::SetResidentModel { .. }
+            | ClientMsg::SetAgentTrace { .. } => true,
+            ClientMsg::SetSpeed { .. }
+            | ClientMsg::ResetWorld { .. }
+            | ClientMsg::SetWeather { .. }
+            | ClientMsg::BeginPrefabSetup { .. }
+            | ClientMsg::AdvancePrefabSetup { .. }
+            | ClientMsg::SetWorldview { .. }
+            | ClientMsg::SetPhysiology { .. }
+            | ClientMsg::SetClimate { .. }
+            | ClientMsg::SetRecording { .. }
+            | ClientMsg::DeleteRecording { .. }
+            | ClientMsg::SetMiracles { .. }
+            | ClientMsg::SetStrangers { .. }
+            | ClientMsg::SetGameMode { .. }
+            | ClientMsg::GameModeControl { .. }
+            | ClientMsg::SetAgentLimits { .. }
+            | ClientMsg::SetResidentAppearance { .. }
+            | ClientMsg::SetResidentBody { .. }
+            | ClientMsg::SetPersona { .. }
+            | ClientMsg::SaveProp { .. }
+            | ClientMsg::DeleteProp { .. }
+            | ClientMsg::PlaceProp { .. }
+            | ClientMsg::RemoveProp { .. } => false,
+            ClientMsg::JoinResident { .. }
+            | ClientMsg::SaveResidentTemplate { .. }
+            | ClientMsg::GenerateResidentTemplate { .. }
+            | ClientMsg::ArchiveResidentTemplate { .. } => {
+                return Some(self.rejection(msg, PLAYER_LIBRARY_MESSAGE))
+            }
+            ClientMsg::CreatePlayerCharacter { .. } => {
+                return Some(self.rejection(msg, "只有管理服务可以新建角色"))
+            }
+            ClientMsg::GetResidentStatus { .. } => {
+                return Some(error_msg("只有管理服务可以查询角色状态".into()))
+            }
+            ClientMsg::Avatar { .. }
+            | ClientMsg::AvatarInput { .. }
+            | ClientMsg::GetChatHistory { .. }
+            | ClientMsg::GetWorldSettings
+            | ClientMsg::GetPlayers
+            | ClientMsg::GetRecordings
+            | ClientMsg::GetProps
+            | ClientMsg::ValidateProp { .. }
+            | ClientMsg::GetPlacementGrid { .. }
+            | ClientMsg::PreviewPlacement { .. }
+            | ClientMsg::Content { .. }
+            | ClientMsg::GetAgentConfig { .. }
+            | ClientMsg::WatchResident { .. }
+            | ClientMsg::GetPopulation
+            | ClientMsg::GetUsage
+            | ClientMsg::GetResidentLibrary { .. }
+            | ClientMsg::GetResidentTemplate { .. }
+            | ClientMsg::PreviewTemplatePersona { .. }
+            | ClientMsg::PreviewResidentJoin { .. }
+            | ClientMsg::GetResidentJoinResult { .. }
+            | ClientMsg::GetDiary { .. }
+            | ClientMsg::GetNotebook { .. }
+            | ClientMsg::GetNotebookDetail { .. }
+            | ClientMsg::GetAgentLimits
+            | ClientMsg::GetAgentTrace => return None,
+        };
+        let role = self
+            .access
+            .as_ref()
+            .zip(self.connection_players.get(&connection))
+            .and_then(|(access, player)| access.role(player));
+        if role == Some(Role::Admin) || (!admin_only && role == Some(Role::Owner)) {
+            return None;
+        }
+        Some(self.rejection(
+            msg,
+            if admin_only {
+                "需要服务器管理员权限"
+            } else {
+                "需要房主或管理员权限"
+            },
+        ))
     }
 
     /// 按命令自己的回执类型退回；没有专用回执的用通用错误。

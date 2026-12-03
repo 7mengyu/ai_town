@@ -10,6 +10,7 @@ import { $, query } from './dom'
 import { initEvents } from './events'
 import type { GameMap } from './gameMap'
 import type { MapEntry, Topology } from './mapDocument'
+import { isMultiplayerEndpoint } from './characters/logic'
 import { installLayout } from './shell/layout'
 import { createPanels, type Panels } from './shell/panels'
 import { createReconnectHint } from './shell/reconnect'
@@ -92,12 +93,17 @@ export function startGameShell(
     local: (text, warning) => events.pushLocal(text, warning),
   }
   // 重演录像时不连世界，连接换成录像（town-2d 的 replay/）
+  const multiplayer = isMultiplayerEndpoint(selectedMap.endpoint)
+  const admin = !multiplayer || selectedMap.admin === true
+  const canManage = !multiplayer || admin || selectedMap.canManage === true
+  const role = !multiplayer ? undefined : admin ? 'admin' : canManage ? 'owner' : 'member'
+  document.documentElement.dataset.worldRole = role ?? 'admin'
   const connection: GameConnection = options.connection
     ? options.connection(handlers)
     : createConnection(
         selectedMap.endpoint,
         handlers,
-        { townId: selectedMap.id, mapHash: selectedMap.mapHash },
+        { townId: selectedMap.id, mapHash: selectedMap.mapHash, role },
         // 世界进程不在了：请管理服务从存档重新打开，换新地址接着连；之后离开时用新的打开凭证关
         async () => {
           const entry = await reopenTown(selectedMap.id)
@@ -110,7 +116,19 @@ export function startGameShell(
   const normalSpeed = options.normalSpeed ?? 1
   // 一句话建的小镇：世界观建议给首次对话框和开局向导，适合住进来的人给向导；内置地图自带的世界观同样用
   useTownCreation(selectedMap.id, selectedMap.creation, options.worldview)
-  const inputs = { normalSpeed, game, selectedMap, map, events, localeName, topology, replay }
+  const inputs = {
+    normalSpeed,
+    game,
+    selectedMap,
+    map,
+    events,
+    localeName,
+    topology,
+    replay,
+    admin,
+    canManage,
+    multiplayer,
+  }
   const panels = createPanels({
     ...inputs,
     send: connection.send,
@@ -124,7 +142,8 @@ export function startGameShell(
     listeners.signal
   )
   const tips = createTips(map)
-  bindGameModeControls($('map'), panels.worldSettings.controlGameMode, listeners.signal, replay)
+  if (canManage)
+    bindGameModeControls($('map'), panels.worldSettings.controlGameMode, listeners.signal, replay)
   panels.registry.add(tips.panel)
   wireMap(map, panels, tips.picked)
   systemBars('paper')
@@ -156,7 +175,13 @@ export function startGameShell(
   const prefabSetup = createPrefabSetup({
     send: connection.send,
     worldSettings: panels.worldSettings,
-    modelOptions: () => panels.models.options(),
+    modelOptions: () => {
+      if (admin) return panels.models.options()
+      const world = panels.worldSettings.state()
+      return world && !world.mock && world.provider && world.model
+        ? [{ provider: world.provider, model: world.model, name: world.provider }]
+        : []
+    },
     onFinish: (joined) => {
       tips.start()
       lookAt(joined[0])
@@ -166,12 +191,16 @@ export function startGameShell(
   panels.models.subscribe(prefabSetup.refresh)
   // 回来的玩家（向导已走过）直接从手势提示开始；看过的提示不会再出
   if (guideDone()) tips.start()
-  installFirstRun(panels.worldSettings, () => {
-    // 重置后回到地图，向导走完正好看到新来的人。
-    if (panels.session.inSettings()) panels.session.exit()
-    if (prefab) prefabSetup.open(prefab)
-    else guide.open(guideDone() ? 2 : 0)
-  })
+  installFirstRun(
+    panels.worldSettings,
+    (page) => {
+      // 重置后回到地图，向导走完正好看到新来的人。
+      if (panels.session.inSettings()) panels.session.exit()
+      if (page === 'prefab' && prefab) prefabSetup.open(prefab)
+      else guide.open(guideDone() ? 2 : 0)
+    },
+    { canManage, multiplayer, prefab: !!prefab }
+  )
   const resetTips = () => {
     tips.reset()
     tips.start()
@@ -180,13 +209,14 @@ export function startGameShell(
   const menu = createGameMenu({
     openTown: panels.town.open,
     openResidents: panels.open.residents,
-    help: { openGuide: () => guide.open(), resetTips },
+    help: { openGuide: multiplayer ? undefined : () => guide.open(), resetTips },
     onOpen: () => panels.avatar.stopMoving(),
   })
   const back = installBack(panels)
   const chrome = installMobileChrome({
     speeds: panels.speeds,
-    worldReady: () => panels.worldSettings.online() && !!panels.worldSettings.state()?.ready,
+    worldReady: () =>
+      !multiplayer && panels.worldSettings.online() && !!panels.worldSettings.state()?.ready,
     events,
     infoPanel: panels.infoPanel,
     chatHistory: panels.chatHistory,

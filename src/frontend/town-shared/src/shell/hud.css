@@ -783,3 +783,17 @@ html:not([data-layout='compact']) .phone-note,
     padding: 4px 16px 16px;
   }
 }
+
+/* 世界管理入口由管理服务的当前账号权限决定，角色和旁观入口始终可用。 */
+[data-world-role='member']
+  :is(
+    #town-button,
+    #menu-town,
+    #world-mode,
+    #open-settings,
+    #speeds,
+    #open-props,
+    [data-dock='props']
+  ) {
+  display: none;
+}

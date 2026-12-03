@@ -193,6 +193,8 @@ export interface MapEntry {
   deletable?: boolean
   /** 房主的用户编号；未指派为 null。旧的管理服务不带 */
   owner?: string | null
+  /** 打开世界时返回当前账号的服务器管理权限。 */
+  admin?: boolean
   /** 当前登录用户能管理这个世界（管理员或房主）；旧的管理服务不带 */
   canManage?: boolean
   origin?: string

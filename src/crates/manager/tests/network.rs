@@ -161,6 +161,13 @@ fn first_open_and_reopen_include_the_authenticated_player_nickname() {
         let endpoint = body["endpoint"].as_str().unwrap();
         let (_, token) = endpoint.split_once("?player=").expect("有玩家令牌");
         assert_eq!(
+            token.split('.').nth(2),
+            Some(TOWN),
+            "令牌应绑定成员所属的小镇"
+        );
+        assert_eq!(body["canManage"], true);
+        assert_eq!(body["admin"], true);
+        assert_eq!(
             token.split('.').nth(1),
             Some("61646d696e"),
             "认证账号 admin 的昵称应出现在令牌声明中",

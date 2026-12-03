@@ -425,3 +425,7 @@
     right: 12px;
   }
 }
+
+[data-world-role='member'] .fl-panel {
+  display: none;
+}

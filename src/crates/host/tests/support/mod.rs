@@ -159,6 +159,19 @@ impl Town {
         fs::write(path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
     }
 
+    pub fn configure_members(&mut self, town: &str, owner: &str, players: &[&str]) {
+        self.args.extend(["--town-id".into(), town.into()]);
+        self.write(
+            "users.json",
+            json!({"users":players.iter().map(|id| json!({
+            "id":id, "admin": *id == "player-admin", "disabled":false
+        })).collect::<Vec<_>>()}),
+        );
+        self.write(&format!("towns/{town}/members.json"), json!({"owner":owner,
+            "members":players.iter().copied().filter(|id| *id != "player-admin").map(|id| json!({"user":id,"joined_at":0})).collect::<Vec<_>>()
+        }));
+    }
+
     pub fn save(&self) -> PathBuf {
         self.dir.join("state/world.json")
     }
@@ -186,6 +199,7 @@ impl Town {
             .current_dir(&self.dir)
             .args(["--speed", "0", "--port", &port.to_string()])
             .args(&self.args)
+            .env("TOWN_ACCESS_ROOT", &self.dir)
             .env("AI_TOWN_HOME", self.dir.join("state"))
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -374,7 +388,7 @@ pub fn connect_player(ws: &WebSocket<TcpStream>, key: &str, player: &str) -> Web
         .unwrap()
         .as_secs()
         + 3600;
-    let token = host::player_token::sign(key, player, player, expires).unwrap();
+    let token = host::player_token::sign(key, player, player, "test-town", expires).unwrap();
     tungstenite::client(format!("ws://{address}/?player={token}"), stream)
         .unwrap()
         .0

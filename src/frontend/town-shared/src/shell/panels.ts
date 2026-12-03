@@ -6,7 +6,6 @@ import { currentPlayerId } from '../avatar/playerId'
 import type { GameAudio } from '../audio/controller'
 import { initBooks } from '../books'
 import { initCharactersPanel } from '../characters/panel'
-import { isMultiplayerEndpoint } from '../characters/logic'
 import { ChatBubbles } from '../chat/bubbles'
 import { createChatHistory } from '../chat/history'
 import { unclaimedReceipt, type Receipt, type SaveCommand } from '../connection'
@@ -44,6 +43,9 @@ import { createSettingsSession, type SettingsSession } from './settingsSession'
 import { installBackToMaps, installSpeedBar, topbarPanel, type SpeedBar } from './topbar'
 
 interface ShellInputs {
+  multiplayer: boolean
+  admin: boolean
+  canManage: boolean
   normalSpeed: number
   /** 游戏界面；2D 地图用平铺界面 */
   game: boolean
@@ -61,7 +63,7 @@ interface ShellInputs {
 }
 
 export function createPanels(input: ShellInputs) {
-  const { map, events, localeName, send, selectedMap, game } = input
+  const { map, events, localeName, send, selectedMap, game, multiplayer, canManage, admin } = input
   const session = createSettingsSession(map, send, game, () => avatar.release())
   const chatHistory = createChatHistory(send, localeName, game, () => infoPanel.setCollapsed(false))
   // HD-2D 的台词使用独立聊天气泡
@@ -83,14 +85,13 @@ export function createPanels(input: ShellInputs) {
     save: input.save,
     residents: () => [...observed.keys()],
   })
-  worldSettings.setModels(models)
+  if (admin) worldSettings.setModels(models)
   const modelWait = installModelWait($('map'), {
     models,
     mock: () => !!worldSettings.state()?.mock,
   })
   // 内置模型的状态：等模型的提示条和开局向导都要看；被打断的下载接着下，开着自动更新就看有没有新版本。
-  // 游戏页拿不到当前账号，先照常问一次；接口是管理员专用的，普通玩家遇到 403 后由 builtin.ts 停掉后续轮询。
-  void autoUpdateBuiltin()
+  if (admin) void autoUpdateBuiltin()
   const selectedResident = (): ResidentContext | null =>
     observed.get(infoPanel.selected() ?? '') ?? null
   const withSelected = (action: (r: ResidentContext) => void) => () => {
@@ -98,7 +99,6 @@ export function createPanels(input: ShellInputs) {
     if (r) action(r)
   }
   // 地图左上角的头像条：点头像和在地图上点人一样，先关掉道具卡，再选中并打开角色卡
-  const multiplayer = isMultiplayerEndpoint(input.selectedMap.endpoint)
   const strip = createResidentStrip({
     map,
     container: $('map'),
@@ -123,6 +123,8 @@ export function createPanels(input: ShellInputs) {
     onPossess: (id) => void avatar.possess(id),
     // 页签里改人设、长相、模型：保存走连接的回执；「去配置这个服务」打开右上角的设定
     editor: {
+      canManage,
+      admin,
       send,
       save: input.save,
       openSettings: (pageId) => void session.enter(pageId),
@@ -148,7 +150,7 @@ export function createPanels(input: ShellInputs) {
     onOpenItem: (id) => props.open(id),
     // 点一次开始就会清掉所有居民的暂停原因；世界在运行时按原速度再选一次
     onResumeAgents: () => resumeAgents(),
-    waitLine: (m) => modelWait.line(m),
+    waitLine: (m) => (admin ? modelWait.line(m) : null),
     onTalk: (id) => void avatar.talkTo(id),
     miracleReady: () => avatar.miracleReady(),
     onMiracle: (id, kind) => void avatar.miracle(id, kind),
@@ -187,6 +189,8 @@ export function createPanels(input: ShellInputs) {
     personName: (id) => observed.get(id)?.name,
   })
   const center = initSettingsCenter({
+    admin,
+    canManage,
     send,
     onBack: () => session.exit(),
     save: input.save,
@@ -247,8 +251,10 @@ export function createPanels(input: ShellInputs) {
     price: (id) => priceOf(id ? modelWait.modelOf(id) : models.options()[0]),
   })
   // 点「开始」前：还没连模型先请玩家连上，连上了但有人没选模型就地问一句（modelWait.ts）
-  pages.speeds.setGate((go) => modelWait.gate(go))
+  if (admin) pages.speeds.setGate((go) => modelWait.gate(go))
   const avatar = createAvatar({
+    canManage,
+    admin,
     send,
     map,
     openHistory: (id) => chatHistory.open(id),
@@ -261,7 +267,7 @@ export function createPanels(input: ShellInputs) {
       if (!infoPanel.isCollapsed()) infoPanel.collapse()
     },
     openUsage: () => open.usage(),
-    openSettings: () => void session.enter(),
+    openSettings: canManage ? () => void session.enter() : undefined,
     fixHold: (fix, provider) => fixHold(fix, provider),
     // 本页扮演的玩家：URL 参数 player（多人联机各带各的），缺省 local
     player: currentPlayerId(location.search),
@@ -269,7 +275,7 @@ export function createPanels(input: ShellInputs) {
   const open = createOpeners({ avatar, pages, props, books, session })
   // 菜单里的「消耗」「设定」（shell/plain.html）
   $('open-usage').onclick = open.usage
-  $('open-settings').onclick = () => session.enter()
+  $('open-settings').onclick = canManage ? () => session.enter() : null
   const emptyTown = installEmptyTown($('map'), {
     ready: () => !!worldSettings.state()?.ready,
     create: open.newVillager,
@@ -304,6 +310,7 @@ export function createPanels(input: ShellInputs) {
   })
   /** 全镇暂停卡上的修复按钮：换密钥、换服务直接打开连接弹层，连上就接着跑；额度和模型去设定 */
   async function fixHold(fix: HoldFix, provider: string) {
+    if (!canManage || (!admin && fix !== 'retry' && fix !== 'limits')) return
     const id = provider ? models.providerId(provider) : undefined
     if (fix === 'retry') return resumeAgents()
     if (fix === 'limits') return void session.enter('limits')
@@ -341,7 +348,7 @@ export function createPanels(input: ShellInputs) {
       infoPanel.select(id)
       infoPanel.follow(true)
     },
-    (fix, provider) => void fixHold(fix, provider),
+    admin ? (fix, provider) => void fixHold(fix, provider) : undefined,
     {
       ready: () => avatar.miracleReady(),
       go: (ids) => {
@@ -473,15 +480,16 @@ function createPages(
       panels.overlay(true)
     },
   })
-  const speeds = installSpeedBar(send, session.setSpeed, input.normalSpeed)
+  const speeds = installSpeedBar(send, session.setSpeed, input.normalSpeed, input.canManage)
   // HD-2D 暂停和自动快进时显示提示，空格开始运行
-  const pauseHint = game
-    ? null
-    : installPauseHint(
-        $('map'),
-        (speed) => (speed > 0 ? speeds.start() : (speeds.choose(speed), true)),
-        input.normalSpeed
-      )
+  const pauseHint =
+    game || !input.canManage
+      ? null
+      : installPauseHint(
+          $('map'),
+          (speed) => (speed > 0 ? speeds.start() : (speeds.choose(speed), true)),
+          input.normalSpeed
+        )
   return {
     diary,
     memory,
@@ -584,7 +592,7 @@ function register(input: ShellInputs, p: RegisteredParts) {
   registry.add(
     observedPanel,
     topbarPanel(p.speeds, p.pauseHint, () => p.avatar.active()),
-    p.modelWait.panel,
+    input.admin ? p.modelWait.panel : null,
     {
       roster: ({ msg, residents }) => {
         p.notices.syncHolds(msg.holds ?? [])
@@ -605,9 +613,9 @@ function register(input: ShellInputs, p: RegisteredParts) {
       },
       dispose: input.audio.dispose,
     },
-    createWeatherPanel(send, map, input.game),
+    createWeatherPanel(send, map, input.game, input.canManage),
     p.avatar,
-    { connected: () => send({ type: 'get_model_config' }) },
+    input.admin ? { connected: () => send({ type: 'get_model_config' }) } : null,
     p.chatHistory,
     mapPanel,
     p.worldSettings,

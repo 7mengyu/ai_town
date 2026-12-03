@@ -15,6 +15,18 @@ fn multiplayer_town() -> Town {
     let mut town = Town::new();
     town.args = map_args(MAP_2D);
     town.args.extend(["--player-token-key".into(), KEY.into()]);
+    town.configure_members(
+        "test-town",
+        "",
+        &[
+            "player-alpha",
+            "player-beta",
+            "player-gamma",
+            "player-pages",
+            "player-other",
+            "player-status",
+        ],
+    );
     town.session = Some("test-session".into());
     town
 }
@@ -377,6 +389,7 @@ fn anonymous_connection_cannot_create_a_character_without_an_internal_session() 
     let mut town = Town::new();
     town.args = map_args(MAP_2D);
     town.args.extend(["--player-token-key".into(), KEY.into()]);
+    town.setup = false;
     let mut ws = town.start();
     let tpl = template(&mut ws, "tpl_b");
     let world = world_id(&mut ws);

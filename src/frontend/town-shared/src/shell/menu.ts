@@ -9,7 +9,7 @@ import { createMenuHelp } from './help'
 export interface GameMenuDeps {
   openTown: () => void
   openResidents: () => void
-  help: { openGuide: () => void; resetTips: () => void }
+  help: { openGuide?: () => void; resetTips: () => void }
   /** 打开前停下化身：按着的方向键松开 */
   onOpen: () => void
 }
