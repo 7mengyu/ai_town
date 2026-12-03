@@ -1,7 +1,7 @@
 //! 正式 host：世界推进、模型传输、共同存档，以及观察仪 WebSocket。
 //!
 //! cargo run -p host -- [--mock-llm [--mock-delay 3]]
-//!   [--port 8787] [--speed 1.0] [--map-document data/maps/2d-town/map.json]
+//!   [--port 8787] [--bind 127.0.0.1] [--speed 1.0] [--map-document data/maps/2d-town/map.json]
 //!   [--save-file 路径 | --no-save] [--town-id ID] [--ready-file 路径] [--connection-token 标识]
 //!   [--stop-on-stdin-close] [--autosave-seconds 30]
 //!
@@ -296,6 +296,7 @@ fn serve(mut runtime: Runtime, args: &Args, map_hash: String) -> Result<(), Host
     // 只有管理进程启动的小镇（带 town_id）在握手后先发世界身份。
     let greeting = args.town_id.is_some().then(|| identity.to_string());
     let (clients, commands, port) = network::listen(
+        &args.bind,
         args.port,
         greeting,
         args.connection_token.clone(),

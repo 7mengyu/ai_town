@@ -41,9 +41,19 @@ impl Manager {
 
     /// env 里的键值作为环境变量传给子进程
     pub fn start_env(name: &str, extra: serde_json::Value, env: &[(&str, &str)]) -> Self {
+        Self::start_env_host(name, extra, env, None)
+    }
+
+    /// 和 start_env 一样，另外指定世界进程；不指定时用一个不存在的路径，开镇会失败
+    pub fn start_env_host(
+        name: &str,
+        extra: serde_json::Value,
+        env: &[(&str, &str)],
+        host: Option<&Path>,
+    ) -> Self {
         let dir = std::env::temp_dir().join(format!("town-manager-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        Self::start_at_dir(name, dir, true, extra, env)
+        Self::start_at_dir(name, dir, true, extra, env, host)
     }
 
     /// 用现成目录启动（重启类测试用），目录由调用方清理
@@ -53,7 +63,7 @@ impl Manager {
         extra: serde_json::Value,
         env: &[(&str, &str)],
     ) -> Self {
-        Self::start_at_dir(name, dir.to_path_buf(), false, extra, env)
+        Self::start_at_dir(name, dir.to_path_buf(), false, extra, env, None)
     }
 
     fn start_at_dir(
@@ -62,6 +72,7 @@ impl Manager {
         cleanup: bool,
         extra: serde_json::Value,
         env: &[(&str, &str)],
+        host: Option<&Path>,
     ) -> Self {
         let _ = name;
         let (app, web) = (dir.join("app"), dir.join("web"));
@@ -97,6 +108,7 @@ impl Manager {
         let ready = dir.join("ready.json");
         // 复用目录的重启测试：先删掉上一个进程留下的就绪文件，别把旧端口当成新的
         let _ = fs::remove_file(&ready);
+        let host = host.map_or_else(|| dir.join("no-host"), Path::to_path_buf);
         let child = Command::new(env!("CARGO_BIN_EXE_town-manager"))
             .arg("--root")
             .arg(dir.join("home"))
@@ -105,7 +117,7 @@ impl Manager {
             .arg("--web")
             .arg(&web)
             .arg("--host-bin")
-            .arg(dir.join("no-host"))
+            .arg(host)
             .args(["--port", "0", "--session-secret", SECRET, "--ready-file"])
             .arg(&ready)
             .envs(env.iter().copied())

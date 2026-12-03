@@ -33,6 +33,10 @@ pub struct Options {
     pub host_bin: PathBuf,
     /// 0 表示随机端口；非 0 时被占用就往后找 10 个。
     pub port: u16,
+    /// 监听地址：TOWN_BIND，默认只监听本机；局域网访问设 0.0.0.0。
+    pub bind: String,
+    /// 允许的来源 Host：TOWN_ALLOWED_HOSTS，逗号分隔；空表示只允许本机。
+    pub allowed_hosts: Vec<String>,
     pub ready_file: Option<PathBuf>,
     /// 设了口令时，接口只认带会话 Cookie 的请求（同机其他应用也能连 127.0.0.1）。
     pub session_secret: Option<String>,
@@ -80,6 +84,16 @@ impl Options {
             web: path("--web")?,
             host_bin: path("--host-bin")?,
             port: number("--port", 0)? as u16,
+            bind: env_value("TOWN_BIND")
+                .map_or_else(|| "127.0.0.1".into(), |bind| bind.trim().into()),
+            allowed_hosts: env_value("TOWN_ALLOWED_HOSTS")
+                .map(|list| {
+                    list.split(',')
+                        .map(|host| host.trim().to_ascii_lowercase())
+                        .filter(|host| !host.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default(),
             ready_file: values
                 .get("--ready-file")
                 .map(|p| std::path::absolute(p).unwrap_or_else(|_| PathBuf::from(p))),
@@ -90,6 +104,13 @@ impl Options {
             stop_on_stdin_close: flags.iter().any(|f| f == "--stop-on-stdin-close"),
         })
     }
+}
+
+/// 环境变量；没设置或只有空白时当作没设置。
+fn env_value(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
 }
 
 pub struct App {
@@ -223,16 +244,30 @@ fn acquire_lock(root: &std::path::Path, app: &std::path::Path) -> Result<PathBuf
     Ok(lock)
 }
 
-fn bind(port: u16) -> Result<TcpListener, String> {
+fn bind(port: u16, address: &str) -> Result<TcpListener, String> {
     let tries = if port == 0 { 1 } else { 10 };
     let mut last = String::new();
     for offset in 0..tries {
-        match TcpListener::bind(("127.0.0.1", port.saturating_add(offset))) {
+        match TcpListener::bind((address, port.saturating_add(offset))) {
             Ok(listener) => return Ok(listener),
             Err(e) => last = e.to_string(),
         }
     }
-    Err(format!("无法监听本机端口 {port}：{last}"))
+    Err(format!("无法在 {address} 监听端口 {port}：{last}"))
+}
+
+/// 世界进程的监听地址：管理服务开在局域网上时，世界也要让别的设备连得到；
+/// 只监听本机时保持回环，不额外暴露端口。
+fn world_bind(manager_bind: &str) -> String {
+    let loopback = manager_bind.parse::<std::net::IpAddr>().map_or_else(
+        |_| manager_bind.eq_ignore_ascii_case("localhost"),
+        |ip| ip.is_loopback(),
+    );
+    if loopback {
+        "127.0.0.1".into()
+    } else {
+        "0.0.0.0".into()
+    }
 }
 
 pub fn run(options: Options) -> Result<(), String> {
@@ -254,20 +289,26 @@ fn serve(options: Options, storage: Storage) -> Result<(), String> {
         options.host_bin.clone(),
         options.app.clone(),
         config.clone(),
+        world_bind(&options.bind),
         options.max_running,
         options.mock_llm,
         token(),
     );
-    let listener = bind(options.port)?;
+    let listener = bind(options.port, &options.bind)?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     if let Some(ready) = &options.ready_file {
-        let ready_json = json!({ "pid": std::process::id(), "port": port });
+        let ready_json = json!({
+            "pid": std::process::id(),
+            "port": port,
+            "bind": options.bind,
+        });
         host::persistence::atomic_write(ready, ready_json.to_string().as_bytes())
             .map_err(|e| e.to_string())?;
     }
     println!(
-        "[town-manager] http://127.0.0.1:{port} · {}",
+        "[town-manager] http://{}:{port} · {}",
+        options.bind,
         options.root.display()
     );
     let app = Arc::new(App {

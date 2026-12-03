@@ -18,6 +18,8 @@ pub(crate) enum Mode {
 
 pub(crate) struct Args {
     pub port: u16,
+    /// 监听地址：管理服务在局域网监听时传 0.0.0.0，默认只监听本机。
+    pub bind: String,
     pub speed: Option<f64>,
     pub mode: Mode,
     pub save_file: Option<PathBuf>,
@@ -44,6 +46,7 @@ impl Args {
     fn from_iter(app: &Application, args: impl Iterator<Item = String>) -> Result<Self, HostError> {
         let mut a = Args {
             port: app.port,
+            bind: "127.0.0.1".into(),
             speed: None,
             mode: Mode::Llm,
             save_file: None,
@@ -73,6 +76,7 @@ impl Args {
                 "--shutdown-token" => a.shutdown_token = Some(value()?),
                 "--player-token-key" => a.player_token_key = Some(value()?),
                 "--port" => a.port = parse_number(&arg, &value()?)?,
+                "--bind" => a.bind = value()?,
                 "--speed" => {
                     let speed: f64 = parse_number(&arg, &value()?)?;
                     if !valid_speed(speed) {

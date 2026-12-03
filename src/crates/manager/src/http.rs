@@ -174,6 +174,17 @@ pub fn write_response(
     stream.flush()
 }
 
+/// Host 头里的主机名：去掉端口，IPv6 去掉方括号。裸 IPv6 没有端口，原样返回。
+pub fn host_name(host: &str) -> &str {
+    if let Some(rest) = host.strip_prefix('[') {
+        return rest.split(']').next().unwrap_or(rest);
+    }
+    if host.matches(':').count() > 1 {
+        return host;
+    }
+    host.split(':').next().unwrap_or(host)
+}
+
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }

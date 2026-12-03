@@ -8,6 +8,12 @@ rust-version.workspace = true
 name = "town-manager"
 path = "src/main.rs"
 
+# 集成测试用的假世界进程；打包只构建 town-manager，不会带上它
+[[bin]]
+name = "fake-host"
+path = "src/bin/fake-host.rs"
+test = false
+
 [dependencies]
 agent = { path = "../agent" }
 host = { path = "../host" }

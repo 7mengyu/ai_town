@@ -25,10 +25,7 @@ pub fn handle(app: &App, req: &Request) -> Response {
 
 fn dispatch(app: &App, req: &Request) -> Result<Response, ApiError> {
     let host = req.header("host").unwrap_or_default();
-    let local = ["127.0.0.1", "localhost"]
-        .iter()
-        .any(|h| host == *h || host.strip_prefix(h).is_some_and(|p| p.starts_with(':')));
-    if !local {
+    if !allowed_host(app, host) {
         return Err(ApiError::new(403, "仅提供本机服务"));
     }
     if app.stopping() {
@@ -64,6 +61,20 @@ fn dispatch(app: &App, req: &Request) -> Result<Response, ApiError> {
         return Ok(file_response(bytes, "application/json", "no-cache"));
     }
     static_file(app, req, path)
+}
+
+/// 来源校验：本机地址始终允许；TOWN_ALLOWED_HOSTS 里的 Host 允许；`*` 允许任意 Host
+/// （只用于明确信任反向代理的部署）。不看 X-Forwarded-Host，反代保留原始 Host 即可。
+fn allowed_host(app: &App, host: &str) -> bool {
+    let host = host.trim().to_ascii_lowercase();
+    let name = crate::http::host_name(&host);
+    if matches!(name, "127.0.0.1" | "localhost" | "::1") {
+        return true;
+    }
+    app.options
+        .allowed_hosts
+        .iter()
+        .any(|allowed| allowed == "*" || allowed == &host)
 }
 
 /// 应用壳带着口令打开这里，换到会话 Cookie 后回到首页；口令不再出现在页面地址里。
@@ -212,7 +223,12 @@ fn api(app: &App, req: &Request, rest: &str, get: bool) -> Result<Response, ApiE
             app.refuse_displaced(id, automatic)?;
             app.make_room(id)?;
             let _serial = app.town_lock(id);
-            ok(app.hosts.open(&app.storage, id, &user.id)?)
+            ok(app.hosts.open(
+                &app.storage,
+                id,
+                &user.id,
+                req.header("host").unwrap_or_default(),
+            )?)
         }
         (false, "close") => {
             let lease = body(req)?["lease"].as_str().map(str::to_owned);

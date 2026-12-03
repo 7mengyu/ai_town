@@ -15,6 +15,8 @@ corepack pnpm preview   # http://127.0.0.1:5174
 
 开发时用 `corepack pnpm dev`。两种方式都启动 Rust 管理服务 `target/debug/town-manager`（`crates/manager`，安装包里也是它），由它按需启动各小镇的世界进程：dev 另起 Vite 热更新页面，`/api/towns` 由 Vite 代理到管理服务（默认端口 8788）；preview 由管理服务直接发构建好的页面，会检查构建摘要，前端源码变更后需重新构建。改了 Rust 代码要重新 `cargo build` 再重启。`AI_TOWN_HOME` 指定数据目录，`TOWN_MANAGER_PORT` 换管理服务端口，`TOWN_HOST_BINARY` 换世界进程（跑长局用 release 版），`TOWN_MANAGER_BINARY` 换管理服务（在没编 Rust 的工作区里用别处编好的），`TOWN_MOCK_LLM=1` 让世界用固定回复模型。`/api/towns/health` 的 `source` 字段可确认实际运行的工作区。
 
+局域网联机：管理服务默认只监听本机。让同一局域网的设备访问时，启动前设 `TOWN_BIND=0.0.0.0`、`TOWN_ALLOWED_HOSTS=<局域网IP>:<端口>`（端口是管理服务端口，preview 默认 5174），再用 `http://<局域网IP>:<端口>` 打开；世界进程会跟着监听局域网，返回给页面的世界地址也用你访问时的主机名。`TOWN_ALLOWED_HOSTS` 是逗号分隔的 Host 白名单，本机地址始终允许；`*` 允许任意 Host，只应在明确信任反向代理时使用。需要在系统防火墙放行该端口，并且只在可信局域网内这样用：页面和世界连接都是明文 HTTP/WebSocket。
+
 建镇时生成器（`scripts/mapgen`）在页面的工作线程里运行，管理服务只理解描述、校验成品地图并保存；生成器因此不能依赖 Node 专有接口。
 
 ## 内置模型
