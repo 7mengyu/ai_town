@@ -76,9 +76,103 @@ fn post(manager: &Manager, path: &str, body: &serde_json::Value) -> (u16, serde_
     (status, json)
 }
 
+/// 带会话 Cookie、用户 Cookie 和应用请求头的 POST
+fn post_user(
+    manager: &Manager,
+    path: &str,
+    body: &serde_json::Value,
+    user: &str,
+) -> (u16, serde_json::Value) {
+    let text = body.to_string();
+    let (status, response) = manager.request(
+        &format!(
+            "POST /api/towns{path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+             Cookie: town_session={SECRET}; town_user={user}\r\n\
+             X-Town-Client: 1\r\nContent-Type: application/json\r\n"
+        ),
+        &text,
+    );
+    let json = response
+        .split_once("\r\n\r\n")
+        .and_then(|(_, b)| serde_json::from_str(b).ok())
+        .unwrap_or_default();
+    (status, json)
+}
+
+const ADMIN: &str = "admin";
+const ADMIN_PASS: &str = "admin-pass-123";
+const ADMIN_ENV: [(&str, &str); 2] = [
+    ("TOWN_ADMIN_USER", ADMIN),
+    ("TOWN_ADMIN_PASSWORD", ADMIN_PASS),
+];
+
+/// 启动带管理员的 Manager
+fn admin_manager(name: &str) -> Manager {
+    Manager::start_env(name, serde_json::json!({}), &ADMIN_ENV)
+}
+
+/// JSON 接口响应体解析
+fn body_of(response: &str) -> serde_json::Value {
+    response
+        .split_once("\r\n\r\n")
+        .and_then(|(_, b)| serde_json::from_str(b).ok())
+        .unwrap_or_default()
+}
+
+/// 从 Set-Cookie 头里取 town_user 的值
+fn session_cookie(response: &str) -> Option<String> {
+    response.lines().find_map(|line| {
+        let value = line.strip_prefix("Set-Cookie: ")?;
+        let (name, rest) = value.split_once('=')?;
+        (name == "town_user").then(|| rest.split(';').next().unwrap_or_default().to_owned())
+    })
+}
+
+/// 管理员登录，返回用户会话 Cookie
+fn admin_login(manager: &Manager) -> String {
+    let response = manager
+        .request(
+            "POST /api/auth/login HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+         X-Town-Client: 1\r\nContent-Type: application/json\r\n",
+            &serde_json::json!({ "nickname": ADMIN, "password": ADMIN_PASS }).to_string(),
+        )
+        .1;
+    assert_eq!(response[9..12].parse::<u16>().unwrap(), 200);
+    session_cookie(&response).expect("登录应签发会话 Cookie")
+}
+
+/// 管理员生成注册码，返回 code 字符串
+fn new_code(manager: &Manager, admin: &str) -> String {
+    let head = format!(
+        "POST /api/admin/codes HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+         X-Town-Client: 1\r\nContent-Type: application/json\r\n\
+         Cookie: town_user={admin}\r\n"
+    );
+    let response = manager.request(&head, "{}").1;
+    let status: u16 = response[9..12].parse().unwrap();
+    let body = body_of(&response);
+    assert_eq!(status, 200, "{body}");
+    body["code"].as_str().unwrap().to_owned()
+}
+
+/// 注册玩家，返回用户会话 Cookie
+fn register_player(manager: &Manager, code: &str, nickname: &str, password: &str) -> String {
+    let response = manager
+        .request(
+            "POST /api/auth/register HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+         X-Town-Client: 1\r\nContent-Type: application/json\r\n",
+            &serde_json::json!({ "code": code, "nickname": nickname, "password": password })
+                .to_string(),
+        )
+        .1;
+    assert_eq!(response[9..12].parse::<u16>().unwrap(), 200);
+    session_cookie(&response).expect("注册应签发会话 Cookie")
+}
+
 #[test]
 fn created_maps_are_validated_before_they_become_towns() {
-    let manager = Manager::start("creation");
+    let manager = admin_manager("creation");
+    let admin = admin_login(&manager);
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let map: serde_json::Value =
         serde_json::from_slice(&fs::read(repo.join("data/maps/2d-town/map.json")).unwrap())
@@ -87,21 +181,27 @@ fn created_maps_are_validated_before_they_become_towns() {
     // 改过内容却没重新封摘要的地图：拒收，不留草稿
     let mut tampered = map.clone();
     tampered["name"] = "改过的小镇".into();
-    let (status, _) = post(
+    let (status, _) = post_user(
         &manager,
         "/drafts",
         &serde_json::json!({ "document": tampered }),
+        &admin,
     );
     assert_eq!(status, 400);
 
     // 完整的地图：校验通过，草稿版本就是它的内容摘要
-    let (status, draft) = post(&manager, "/drafts", &serde_json::json!({ "document": map }));
+    let (status, draft) = post_user(
+        &manager,
+        "/drafts",
+        &serde_json::json!({ "document": map }),
+        &admin,
+    );
     assert_eq!(status, 200, "{draft}");
     assert_eq!(draft["version"], map["content_hash"]);
 
     // 版本对不上（页面拿着旧预览）：不保存。预览后改的名字随保存提交，只换名字、重算摘要
     let save = |version: &serde_json::Value| {
-        post(
+        post_user(
             &manager,
             "/save",
             &serde_json::json!({
@@ -116,6 +216,7 @@ fn created_maps_are_validated_before_they_become_towns() {
                     "prefab": "battle-royale",
                 },
             }),
+            &admin,
         )
     };
     assert_eq!(save(&"旧版本".into()).0, 400);
@@ -141,6 +242,80 @@ fn created_maps_are_validated_before_they_become_towns() {
     assert_eq!(saved["content_hash"], host::maps::hash(&saved).as_str());
     assert_eq!(town["mapHash"], saved["content_hash"]);
     assert_eq!(saved["layout"], map["layout"]);
+}
+
+#[test]
+fn only_admins_can_create_towns() {
+    let manager = admin_manager("creation-perm");
+    let admin = admin_login(&manager);
+    let code = new_code(&manager, &admin);
+    let player = register_player(&manager, &code, "xiaomei", "player-pass-1");
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let map: serde_json::Value =
+        serde_json::from_slice(&fs::read(repo.join("data/maps/2d-town/map.json")).unwrap())
+            .unwrap();
+
+    // 非管理员调用建镇接口均被拒绝
+    for (method, path, body) in [
+        ("GET", "/api/towns/options", serde_json::json!({})),
+        (
+            "POST",
+            "/api/towns/parse",
+            serde_json::json!({ "description": "海边小村" }),
+        ),
+        (
+            "POST",
+            "/api/towns/drafts",
+            serde_json::json!({ "document": map }),
+        ),
+        (
+            "POST",
+            "/api/towns/save",
+            serde_json::json!({ "draft_id": "draft-none", "request_id": "r1", "expected_version": "v1", "name": "test" }),
+        ),
+    ] {
+        let head = format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+             Cookie: town_session={SECRET}; town_user={player}\r\n\
+             X-Town-Client: 1\r\nContent-Type: application/json\r\n"
+        );
+        let response = manager.request(&head, &body.to_string()).1;
+        let status: u16 = response[9..12].parse().unwrap();
+        let body = body_of(&response);
+        assert_eq!(status, 403, "{path}: {body}");
+        assert_eq!(body["error"], "需要管理员权限", "{path}: {body}");
+    }
+
+    // 只有 town_session、没有 town_user 的请求也被拒绝（current() 返回 401）
+    let (status, _) = post(&manager, "/drafts", &serde_json::json!({ "document": map }));
+    assert_eq!(status, 401);
+
+    // 管理员可以完整走通建镇：提交草稿并保存
+    let (status, draft) = post_user(
+        &manager,
+        "/drafts",
+        &serde_json::json!({ "document": map }),
+        &admin,
+    );
+    assert_eq!(status, 200, "{draft}");
+    let (status, town) = post_user(
+        &manager,
+        "/save",
+        &serde_json::json!({
+            "draft_id": draft["id"],
+            "request_id": "admin-save",
+            "expected_version": draft["version"],
+            "name": "管理员建的小镇",
+            "creation": {
+                "description": "管理员亲自创建的小镇",
+            },
+        }),
+        &admin,
+    );
+    assert_eq!(status, 200, "{town}");
+    assert!(town["id"]
+        .as_str()
+        .is_some_and(|id| id.starts_with("town-")));
 }
 
 /// 假的发布处：清单和模型文件，文件支持 Range。cut 打开时下一次整个模型文件的请求只给一半就断开，像网断了。

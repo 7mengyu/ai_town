@@ -123,11 +123,35 @@ fn api(app: &App, req: &Request, rest: &str, get: bool) -> Result<Response, ApiE
                 .collect();
             return ok(json!({ "towns": towns }));
         }
-        // 建镇：生成在网页里做，这里理解描述、校验成品、暂存草稿、保存（见 creation.rs）
-        (true, "/options") => return ok(crate::creation::options(&app.config)),
-        (false, "/parse") => return ok(crate::creation::parse(&app.config, &body(req)?)?),
-        (false, "/drafts") => return ok(app.drafts.put(&app.config, &body(req)?)?),
-        (false, "/save") => return ok(app.drafts.save(&app.storage, &body(req)?)?),
+        // 建镇需要管理员权限
+        (true, "/options") => {
+            let user = app.auth.current(req)?;
+            if !user.admin {
+                return Err(ApiError::new(403, "需要管理员权限"));
+            }
+            return ok(crate::creation::options(&app.config));
+        }
+        (false, "/parse") => {
+            let user = app.auth.current(req)?;
+            if !user.admin {
+                return Err(ApiError::new(403, "需要管理员权限"));
+            }
+            return ok(crate::creation::parse(&app.config, &body(req)?)?);
+        }
+        (false, "/drafts") => {
+            let user = app.auth.current(req)?;
+            if !user.admin {
+                return Err(ApiError::new(403, "需要管理员权限"));
+            }
+            return ok(app.drafts.put(&app.config, &body(req)?)?);
+        }
+        (false, "/save") => {
+            let user = app.auth.current(req)?;
+            if !user.admin {
+                return Err(ApiError::new(403, "需要管理员权限"));
+            }
+            return ok(app.drafts.save(&app.storage, &body(req)?)?);
+        }
         (false, "/preview") => {
             return Err(ApiError::bad("请更新应用：建镇预览在页面里生成"));
         }

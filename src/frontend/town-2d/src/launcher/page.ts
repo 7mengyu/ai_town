@@ -10,6 +10,7 @@ import { loadDocument } from '../assets'
 import { createMapRenderer } from '../mapRenderers'
 import { gameUrl, listMaps, openMap } from './catalog'
 import { initCreator } from './creator'
+import { fetchAccount } from './account'
 import { PREFABS, type Prefab } from 'town-shared/prefabs/index'
 import { generatePrefab, isBuiltinTown, prefabRow, prefabTownId } from './prefabEntry'
 import { api } from './api'
@@ -903,24 +904,28 @@ reset.onclick = async () => {
     deleting = false
   }
 }
-// 建镇：地图在页面里生成，管理服务校验成品后保存（见 localCreation.ts）
-initCreator(
-  (id, problem) => {
-    // 刚建好的小镇先看整张图，不停在开场的近景；保存后没能进镇时在这里说原因
-    fitNext = id
-    void refresh(id).then(() => {
-      if (problem) $('pause-status').textContent = problem
-    })
-  },
-  () => maps.map((m) => m.name),
-  () => homeSettings.connect(),
-  // 保存并进镇：和「进入游戏」一样先打开、停住世界，再进游戏页
-  async (id) => {
-    const runtime = await openMap(id)
-    await pauseWorld(runtime.endpoint)
-    location.assign(gameUrl(runtime))
+// 建镇：只有管理员看得到入口，普通玩家不显示（服务端也会独立校验）
+void fetchAccount().then((account) => {
+  if (account?.admin) {
+    initCreator(
+      (id, problem) => {
+        // 刚建好的小镇先看整张图，不停在开场的近景；保存后没能进镇时在这里说原因
+        fitNext = id
+        void refresh(id).then(() => {
+          if (problem) $('pause-status').textContent = problem
+        })
+      },
+      () => maps.map((m) => m.name),
+      () => homeSettings.connect(),
+      // 保存并进镇：和「进入游戏」一样先打开、停住世界，再进游戏页
+      async (id) => {
+        const runtime = await openMap(id)
+        await pauseWorld(runtime.endpoint)
+        location.assign(gameUrl(runtime))
+      }
+    )
   }
-)
+})
 // ← → 换到旁边那张明信片（赏景时这两个键归景色条换时刻；建镇页、设定页开着时不管）
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
