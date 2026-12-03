@@ -239,6 +239,8 @@ let fitNext = ''
 let selected: MapEntry | undefined,
   request = 0,
   maps: MapEntry[] = []
+/** 当前账号是否管理员：决定剧本分组要不要列出还没生成的剧本（生成只对管理员开放） */
+let admin = false
 let homeSettings: ReturnType<typeof installHomeSettings> | undefined
 
 /** theme 给景色条画天色轨道，world 给赏景挑曲子。own 是这座镇自己的时刻和天气：玩过的是存档停下的
@@ -639,7 +641,9 @@ async function refresh(id?: string) {
       ],
       [
         '剧本',
-        prefabRow(maps).map((item) => ('spec' in item ? prefabOption(item) : mapOption(item))),
+        prefabRow(maps, admin).map((item) =>
+          'spec' in item ? prefabOption(item) : mapOption(item)
+        ),
       ],
       [
         '玩家世界',
@@ -657,7 +661,7 @@ async function refresh(id?: string) {
     const wanted = id ?? new URLSearchParams(location.search).get('map')
     const initial = maps.find((m) => m.id === wanted)
     const prefab = PREFABS.find((p) => prefabTownId(p) === wanted)
-    if (!initial && prefab) await buildPrefab(prefab)
+    if (!initial && prefab && admin) await buildPrefab(prefab)
     else if (initial ?? maps[0]) await select(initial ?? maps[0]!)
     return true
   } catch (error) {
@@ -1005,6 +1009,7 @@ onBack(() => {
 // 先问登录：没登录时选镇页被登录层盖住，列表等登录后再拉；加入世界、登录、注册之后都从这里刷新
 void installAccount({
   async refresh(account, selectId) {
+    admin = account.admin
     if (!homeSettings) homeSettings = installHomeSettings({ music: launcherMusic }, account.admin)
     $('map-empty').textContent = account.admin ? '还没有可用的小镇。' : '还没有加入任何世界。'
     startCreator(account)

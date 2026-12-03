@@ -85,7 +85,8 @@ export function createPanels(input: ShellInputs) {
     models,
     mock: () => !!worldSettings.state()?.mock,
   })
-  // 内置模型的状态：等模型的提示条和开局向导都要看；被打断的下载接着下，开着自动更新就看有没有新版本
+  // 内置模型的状态：等模型的提示条和开局向导都要看；被打断的下载接着下，开着自动更新就看有没有新版本。
+  // 游戏页拿不到当前账号，先照常问一次；接口是管理员专用的，普通玩家遇到 403 后由 builtin.ts 停掉后续轮询。
   void autoUpdateBuiltin()
   const selectedResident = (): ResidentContext | null =>
     observed.get(infoPanel.selected() ?? '') ?? null

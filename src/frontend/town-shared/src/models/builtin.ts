@@ -42,6 +42,9 @@ const CHECK_EVERY = 6 * 3600_000
 const WIFI_KEY = 'town:builtin-wifi'
 
 let status: BuiltinStatus | null = null
+/** 内置模型接口是管理员专用的：游戏页拿不到当前账号，就等第一次请求返回 403 后记下来，
+ *  之后不再请求、也不再起进度轮询。管理员不受影响，普通玩家不会反复撞权限。 */
+let blocked = false
 /** 正在看有没有新版本 */
 let checking = false
 /** 等连上 Wi-Fi 再下 */
@@ -84,12 +87,18 @@ export function metered(): boolean {
 }
 
 async function call(body?: unknown): Promise<BuiltinStatus> {
+  if (blocked) throw Error('内置模型只有管理员能查看')
   const response = await fetch('/api/towns/builtin-model', {
     method: body === undefined ? 'GET' : 'POST',
     headers: body === undefined ? {} : { 'Content-Type': 'application/json', 'X-Town-Client': '1' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     signal: AbortSignal.timeout(90000),
   })
+  // 管理员专用接口：当前账号不是管理员，停掉后续请求与轮询
+  if (response.status === 403) {
+    blocked = true
+    throw Error('内置模型只有管理员能查看')
+  }
   const data = await response.json().catch(() => null)
   if (!response.ok) throw Error(data?.error ?? `小镇服务返回 ${response.status}`)
   return data as BuiltinStatus
@@ -133,7 +142,7 @@ function accept(next: BuiltinStatus) {
 
 /** 等 Wi-Fi 时隔一会儿看一眼，连上了就开始下 */
 async function watchWifi() {
-  if (!waitWifi) return
+  if (blocked || !waitWifi) return
   if (metered()) {
     timer = window.setTimeout(() => void watchWifi(), 10000)
     return
@@ -144,6 +153,7 @@ async function watchWifi() {
 
 /** quiet：后台自己做的（打开游戏时看清单），出错不提，下次再试 */
 async function act(action: string, extra: Record<string, unknown> = {}, quiet = false) {
+  if (blocked) return
   error = ''
   try {
     accept(await call({ action, ...extra }))
@@ -173,6 +183,7 @@ export function onBuiltinInstalled(listener: (first: boolean) => void) {
 }
 
 export async function refreshBuiltin() {
+  if (blocked) return status
   try {
     accept(await call())
   } catch {
@@ -321,7 +332,7 @@ export function builtinView(swap?: {
   restarting: boolean
 }): BuiltinView | null {
   const s = status
-  if (!s?.supported) return null
+  if (blocked || !s?.supported) return null
   const have = s.installed
   const d = s.download
   const using = have ? `下完之前照常用${afterVerb(have)}。` : undefined

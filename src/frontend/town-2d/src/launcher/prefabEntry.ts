@@ -14,9 +14,14 @@ export const isBuiltinTown = (map: MapEntry) =>
   map.origin === 'builtin' || map.id.startsWith('prefab-')
 
 /** 「剧本」那一排：固定按登记的顺序，生成过的换成存好的小镇，第一次选中生成后不挪位置
- *  （管理服务按名字的编码排，生成前后会换位置，鼠标下面的那张就变了）；登记里已经没有的剧本小镇排在最后 */
-export const prefabRow = (maps: MapEntry[]): (MapEntry | Prefab)[] => [
-  ...PREFABS.map((prefab) => maps.find((m) => m.id === prefabTownId(prefab)) ?? prefab),
+ *  （管理服务按名字的编码排，生成前后会换位置，鼠标下面的那张就变了）；登记里已经没有的剧本小镇排在最后。
+ *  includeUngenerated 为 false 时（普通玩家）只列列表里已经有的剧本，不注入还没生成的卡片：
+ *  生成剧本要管理员权限，普通玩家点了只会得到 403。 */
+export const prefabRow = (maps: MapEntry[], includeUngenerated = true): (MapEntry | Prefab)[] => [
+  ...PREFABS.flatMap((prefab): (MapEntry | Prefab)[] => {
+    const map = maps.find((m) => m.id === prefabTownId(prefab))
+    return map ? [map] : includeUngenerated ? [prefab] : []
+  }),
   ...maps.filter(
     (m) => m.id.startsWith('prefab-') && !PREFABS.some((p) => prefabTownId(p) === m.id)
   ),
