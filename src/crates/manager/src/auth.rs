@@ -571,10 +571,16 @@ pub fn admin_api(app: &App, req: &Request, rest: &str) -> Result<Response, ApiEr
                 return match action {
                     // 指派房主；user_id 为 null 或空字符串时撤销房主、保留成员关系
                     "owner" => {
-                        match body["user_id"].as_str() {
-                            Some("") => app.members.clear_owner(id)?,
-                            Some(user_id) => crate::members::assign_owner(app, id, user_id)?,
-                            None if body["user_id"].is_null() => app.members.clear_owner(id)?,
+                        // 显式 null 或空字符串撤销房主；字段缺失是错误请求，不能当成撤销
+                        match body.get("user_id") {
+                            Some(Value::String(user_id)) if user_id.is_empty() => {
+                                app.members.clear_owner(id)?
+                            }
+                            Some(Value::String(user_id)) => {
+                                crate::members::assign_owner(app, id, user_id)?
+                            }
+                            Some(Value::Null) => app.members.clear_owner(id)?,
+                            Some(_) => return Err(ApiError::bad("缺少用户编号")),
                             None => return Err(ApiError::bad("缺少用户编号")),
                         }
                         ok()

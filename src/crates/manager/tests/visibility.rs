@@ -327,6 +327,43 @@ fn list_reports_owner_and_can_manage() {
 }
 
 #[test]
+fn list_tolerates_one_broken_members_file() {
+    let manager = admin_manager("visibility-broken-list");
+    let (admin, _) = admin_login(&manager);
+    let (player, player_id) = register_player(
+        &manager,
+        &new_code(&manager, &admin),
+        "xiaomei",
+        "player-pass-1",
+    );
+    let code = invite_code(&manager, &admin, TOWN);
+    let (status, body) = join(&manager, &player, &code);
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = call(
+        &manager,
+        "POST",
+        &format!("/api/admin/towns/{TOWN}/owner"),
+        &json!({ "user_id": player_id }),
+        Some(&admin),
+    );
+    assert_eq!(status, 200, "{body}");
+
+    // 一个世界的成员文件坏掉：列表仍然返回，其余世界的房主字段照常
+    copy_world(&manager, OTHER, "aaa-bad-members");
+    let bad = manager.dir.join("home/towns/aaa-bad-members/members.json");
+    fs::write(&bad, b"{ not json").unwrap();
+
+    let (status, body) = call(&manager, "GET", "/api/towns", &json!({}), Some(&admin));
+    assert_eq!(status, 200, "{body}");
+    let town = town_entry(&body, TOWN);
+    assert_eq!(town["owner"], player_id.as_str(), "{body}");
+    assert_eq!(town["canManage"], true, "{body}");
+    let broken = town_entry(&body, "aaa-bad-members");
+    assert_eq!(broken["owner"], Value::Null, "{body}");
+    assert_eq!(broken["canManage"], true, "{body}");
+}
+
+#[test]
 fn deleting_user_keeps_cleaning_other_worlds_when_one_file_is_broken() {
     let manager = admin_manager("visibility-broken-members");
     let (admin, _) = admin_login(&manager);

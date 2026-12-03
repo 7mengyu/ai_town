@@ -266,6 +266,7 @@ impl Members {
     }
 
     /// 各世界的房主（编号 -> 房主；没指派过时为 None）。列表一次读完，不在路由里重复解析成员文件。
+    /// 单个世界的成员文件坏了按没有房主处理并记日志，不能拖垮整个世界列表（与删除用户的清理口径一致）。
     pub fn owners(&self) -> Result<HashMap<String, Option<String>>, ApiError> {
         let _guard = self.lock_file();
         let towns = self.root.join("towns");
@@ -275,7 +276,14 @@ impl Members {
             if !dir.join("map.json").is_file() {
                 continue;
             }
-            owners.insert(id, self.read_members(&dir)?.owner);
+            let owner = match self.read_members(&dir) {
+                Ok(file) => file.owner,
+                Err(e) => {
+                    eprintln!("[town-manager] 读取世界 {id} 的房主失败：{}", e.message);
+                    None
+                }
+            };
+            owners.insert(id, owner);
         }
         Ok(owners)
     }

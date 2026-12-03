@@ -371,6 +371,44 @@ fn admin_can_revoke_owner_but_keeps_members() {
 }
 
 #[test]
+fn missing_owner_user_id_does_not_revoke_the_owner() {
+    let manager = admin_manager("members-missing-owner");
+    let (admin, _) = admin_login(&manager);
+    let (player, player_id) = register_player(
+        &manager,
+        &new_code(&manager, &admin),
+        "xiaomei",
+        "player-pass-1",
+    );
+    let (status, body) = invite(&manager, &admin);
+    assert_eq!(status, 200, "{body}");
+    let code = body["code"].as_str().unwrap().to_owned();
+    let (status, body) = join(&manager, &player, &code);
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = call(
+        &manager,
+        "POST",
+        &format!("/api/admin/towns/{TOWN}/owner"),
+        &json!({ "user_id": player_id }),
+        Some(&admin),
+    );
+    assert_eq!(status, 200, "{body}");
+
+    // 少传 user_id 是错误请求，不能当成撤销房主
+    let (status, body) = call(
+        &manager,
+        "POST",
+        &format!("/api/admin/towns/{TOWN}/owner"),
+        &json!({}),
+        Some(&admin),
+    );
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["error"], "缺少用户编号");
+    let (_, body) = members(&manager, &admin);
+    assert_eq!(body["owner"], player_id.as_str(), "{body}");
+}
+
+#[test]
 fn membership_and_invite_survive_restart() {
     let dir = std::env::temp_dir().join(format!(
         "town-manager-members-restart-{}",
