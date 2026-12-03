@@ -197,14 +197,9 @@ fn managed_content_keeps_public_reads_and_posts_bound_to_a_controlled_actor() {
     assert_eq!(read_json(&town.save())["world"]["contents"], saved);
     assert_eq!(content(&mut owner, revise)["ok"], true);
 
-    let entered = command(
-        &mut member,
-        &baseline,
-        1,
-        json!({"kind":"enter","name":"小明","appearance":{"marker":"明","color":"#387963"}}),
-    );
-    assert_eq!(entered["ok"], true, "{entered}");
-    let actor = &entered["state"]["actor"];
+    let resident = join_id(&mut internal, "tpl_a");
+    let held = possess(&mut member, &resident);
+    let actor = &held["actor"];
     assert_eq!(actor["locus"]["locale"], "square");
     assert_eq!(
         content(&mut member, other.clone())["ok"],
@@ -248,6 +243,127 @@ fn managed_content_keeps_public_reads_and_posts_bound_to_a_controlled_actor() {
         "离线租约不能贴公告"
     );
     assert_eq!(read_json(&town.save())["world"]["contents"], saved);
+}
+
+#[test]
+fn managed_settings_publish_the_same_private_roster_as_ticks() {
+    let mut town = players_town();
+    let mut internal = town.start();
+    let resident = join_id(&mut internal, "tpl_a");
+    let other = join_id(&mut internal, "tpl_b");
+    town.shutdown();
+    drop(internal);
+    let mut save = read_json(&town.save());
+    let journal = &mut save["world"]["actors"][&resident]["journal"];
+    let thought = json!({"at":0.0,"text":"夹具心声","line":"夹具心声","trigger_info":protocol::TriggerInfo::text("测试")});
+    journal["thought"] = thought.clone();
+    journal["thoughts_today"] = json!([thought]);
+    journal["today"] = json!([{"at":0.0,"text":"走进广场"}]);
+    save["world"]["actors"][&other]["journal"]["thought"] = thought;
+    save["resident_agent"]["runtime"]["sessions"][&resident]["goals"]["g:fixture"] = json!({
+        "id":"g:fixture","title":"夹具目标","condition":{"kind":"action","verb":"去","locale":"square"},
+        "status":"active","next_steps":[],"commitment":"","reason":"夹具理由","created_at":0.0,"updated_at":0.0,"evidence":[]
+    });
+    fs::write(town.save(), serde_json::to_vec(&save).unwrap()).unwrap();
+
+    let mut internal = town.start();
+    let mut owner = connect_with_player(&internal, ALPHA).unwrap();
+    let mut player = connect_with_player(&internal, BETA).unwrap();
+    possess(&mut player, &resident);
+    let settings = reply(
+        &mut owner,
+        json!({"type":"get_world_settings"}),
+        "world_settings",
+    );
+    let result = reply(
+        &mut owner,
+        json!({"type":"set_worldview","request_id":"privacy","world_id":settings["state"]["world_id"],
+        "expected_revision":settings["state"]["revision"],"text":"新的世界观"}),
+        "world_settings_saved",
+    );
+    assert_eq!(result["ok"], true);
+    let roster = until(&mut owner, |m| m["type"] == "roster");
+    assert!(
+        members(&roster).iter().all(|m| m.get("thought").is_none()),
+        "管理回执后的名册应使用旁观视图"
+    );
+    let own = until(&mut player, |m| m["type"] == "roster");
+    let visible: Vec<_> = members(&own)
+        .into_iter()
+        .filter(|m| m.get("thought").is_some())
+        .collect();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0]["id"], resident);
+    assert_eq!(visible[0]["thought"]["text"], "夹具心声");
+    let diary = json!({"type":"get_diary","resident":"阿甲"});
+    let own_days = reply(&mut player, diary.clone(), "diary");
+    assert_eq!(own_days["days"][0]["thoughts"][0]["text"], "夹具心声");
+    assert_eq!(
+        reply(&mut internal, diary.clone(), "diary")["days"],
+        own_days["days"]
+    );
+    let read = json!({"type":"get_notebook","resident":resident,"request_id":"notebook","query":{"category":"goals"}});
+    let book = reply(&mut player, read.clone(), "notebook");
+    let item = &book["notebook"]["entries"][0];
+    assert_eq!(item["title"], "夹具目标");
+    let read_detail = json!({"type":"get_notebook_detail","resident":resident,"request_id":"detail",
+        "query":{"key": item["key"],"version":item["version"],"section":"text"}});
+    assert!(reply(&mut player, read_detail.clone(), "notebook_detail")["detail"].is_object());
+    send(
+        &mut player,
+        json!({"type":"watch_resident","resident":resident}),
+    );
+    let detail = until(&mut player, |m| m["type"] == "resident_detail");
+    assert_eq!(detail["detail"]["goals"][0]["title"], "夹具目标");
+
+    let public = reply(&mut owner, diary.clone(), "diary");
+    assert_eq!(public["days"][0]["receipts"][0]["text"], "走进广场");
+    assert_eq!(public["days"][0]["thoughts"], json!([]));
+    // 保持页面和订阅打开，等心跳过期；名册、日记、笔记和已发过的详情都跟随在线控制变更。
+    let deadline = Instant::now() + Duration::from_secs(25);
+    let cleared = loop {
+        let frame = until(&mut player, |m| {
+            m["type"] == "resident_detail" || m["type"] == "roster"
+        });
+        if frame["type"] == "resident_detail" && frame["detail"]["goals"] == json!([]) {
+            break frame;
+        }
+        assert!(Instant::now() < deadline, "租约到期应刷新已打开的详情");
+    };
+    assert!(cleared["detail"]["interactions"].is_array());
+    let after = until(&mut player, |m| m["type"] == "roster");
+    assert!(members(&after).iter().all(|m| m.get("thought").is_none()));
+    assert_eq!(reply(&mut player, diary, "diary")["days"], public["days"]);
+    let denied = reply(&mut player, read, "notebook");
+    assert!(denied["notebook"].is_null() && denied["error"].is_string());
+    let denied = reply(&mut player, read_detail, "notebook_detail");
+    assert!(denied["detail"].is_null() && denied["error"].is_string());
+    let reel = reply(
+        &mut internal,
+        json!({"type":"get_recordings"}),
+        "recordings",
+    )["live"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    town.shutdown();
+    let lines = crate::visibility::reel_lines(&town.save().with_file_name("recordings").join(reel));
+    let key = lines.iter().find(|line| line["k"].is_object()).unwrap();
+    assert_eq!(
+        members(&key["k"])
+            .iter()
+            .filter(|m| m.get("thought").is_some())
+            .count(),
+        2
+    );
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|line| line["m"]["state"]["worldview"] == "新的世界观")
+            .count(),
+        1
+    );
+    assert!(lines.iter().all(|line| line["m"]["type"] != "players"));
 }
 
 #[test]

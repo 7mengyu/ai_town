@@ -54,11 +54,12 @@ export function initCharactersPanel(deps: CharactersDeps) {
   let life = new Map<string, string | undefined>()
   let deadRefreshed: string | null = null
   let loading = false
+  let opening = 0
   let busy = false
   let status = { text: '', bad: false }
 
   async function load() {
-    if (loading) return
+    if (loading || busy) return
     loading = true
     status = { text: '读取角色中…', bad: false }
     render()
@@ -80,6 +81,7 @@ export function initCharactersPanel(deps: CharactersDeps) {
 
   async function create(template: PlayerTemplate) {
     if (busy) return
+    const started = opening
     busy = true
     status = { text: '正在创建角色…', bad: false }
     render()
@@ -94,8 +96,7 @@ export function initCharactersPanel(deps: CharactersDeps) {
       const controlled = await deps.avatar.possess(result.binding.resident_id)
       if (controlled) {
         status = { text: '', bad: false }
-        busy = false
-        close()
+        if (opening === started) close()
         return
       }
       status = { text: '角色建好了，但没能收回控制；请点「收回角色」再试', bad: true }
@@ -137,7 +138,7 @@ export function initCharactersPanel(deps: CharactersDeps) {
     if (template.tags.length) card.append(el('p', template.tags.join(' · '), 'dim'))
     const actions = el('div', '', 'row')
     const go = button('新建角色', () => void create(template), 'primary')
-    go.disabled = busy
+    go.disabled = busy || loading
     actions.append(go)
     card.append(actions)
     return card
@@ -227,6 +228,7 @@ export function initCharactersPanel(deps: CharactersDeps) {
   return {
     panel,
     open() {
+      opening++
       deps.onOverlayOpen?.()
       lifecycle.open()
     },

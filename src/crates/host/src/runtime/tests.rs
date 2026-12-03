@@ -63,6 +63,31 @@ fn multiplayer_runtime() -> Runtime {
     runtime
 }
 
+#[test]
+fn public_diary_projection_omits_personal_entries() {
+    let mut runtime = multiplayer_runtime();
+    let id = "synthetic-resident";
+    runtime
+        .world
+        .admit(kernel::population::Admission {
+            id,
+            name: "夹具",
+            home: Some("home_1"),
+            entry: None,
+        })
+        .unwrap();
+    runtime.population = crate::startup::migrate_population(&runtime.world, None, "");
+    runtime
+        .world
+        .note_thought(id, "fixture", "fixture")
+        .unwrap();
+    let output = runtime.diary(Some(7), Some(id));
+    let protocol::ServerMsg::Diary { days, .. } = &output.messages[0].1 else {
+        panic!("夹具应生成日记");
+    };
+    assert_eq!(days[0].thoughts.len(), 0);
+}
+
 fn connect(port: u16, query: &str) -> WebSocket<TcpStream> {
     let addr = ("127.0.0.1", port);
     let stream = TcpStream::connect(addr).unwrap();
@@ -122,7 +147,26 @@ fn same_tick_player_list_query_receives_final_empty_list() {
     let entered = messages(&mut player)
         .find(|msg| msg["type"] == "avatar_result")
         .unwrap();
-    assert_eq!(entered["ok"], true, "{entered}");
+    assert_eq!(entered["ok"], false, "多人角色入口应引导选择居民");
+    command(
+        &mut runtime,
+        &mut spectator,
+        json!({"type":"join_resident","world_id":world_id,"op_id":"member-fixture","template_id":"tpl_a","template_version":1,"name":"阿甲","home":null}),
+    );
+    let joined = messages(&mut spectator)
+        .find(|msg| msg["type"] == "resident_joined" || msg["type"] == "join_result")
+        .unwrap();
+    assert_eq!(joined["outcome"]["ok"], true, "{joined}");
+    command(
+        &mut runtime,
+        &mut player,
+        json!({"type":"avatar","world_id":world_id,"request_id":"control","command":{
+            "kind":"possess","resident":joined["outcome"]["resident_id"]}}),
+    );
+    let held = messages(&mut player)
+        .find(|msg| msg["type"] == "avatar_result")
+        .unwrap();
+    assert_eq!(held["ok"], true, "{held}");
     command(&mut runtime, &mut spectator, json!({"type":"get_players"}));
     let queried = messages(&mut spectator)
         .find(|msg| msg["type"] == "players")

@@ -1,3 +1,4 @@
+import { nextRequestId } from '../ids'
 import type { ClientMsg } from '../protocol'
 import type { AvatarCommand, AvatarState } from './types'
 /** One connection owns request receipts, timeout and mutation admission. */
@@ -32,7 +33,7 @@ export function createAvatarCommands({
       stopMoving()
       pendingMutation = true
     }
-    const request_id = crypto.randomUUID()
+    const request_id = nextRequestId()
     const result = new Promise<boolean>((finish) => {
       const timer = window.setTimeout(() => {
         pending.delete(request_id)

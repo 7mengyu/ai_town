@@ -91,7 +91,6 @@ export function createReplaySource(segments: string[], events: Events) {
         save(_: unknown, receipt: Receipt) {
           receipt(false, '这是录像，改不了世界')
         },
-        resume() {},
         disconnect() {},
       }
     },

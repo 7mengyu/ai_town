@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 pub(crate) struct Watchers(BTreeMap<u64, Watch>);
 
 struct Watch {
+    player: Option<u64>,
     resident: String,
     /// 上次发给这条连接的细节；还没发过是 None，发过「这位没有细节」是 Some(None)。
     sent: Option<Option<ResidentDetailView>>,
@@ -28,11 +29,17 @@ impl Watchers {
 impl Runtime {
     /// 这条连接改看这一位（重复说同一位会再发一份完整的）；不带编号是不看了。
     /// 镇上没有的编号不记，直接回一份没有细节的。
-    pub(crate) fn watch_resident(&mut self, connection: u64, resident: Option<String>) -> Outcome {
+    pub(crate) fn watch_resident(
+        &mut self,
+        connection: u64,
+        player: Option<u64>,
+        resident: Option<String>,
+    ) -> Outcome {
         self.watchers.forget(connection);
         match resident {
             Some(resident) if self.population.residents.contains_key(&resident) => {
                 let watch = Watch {
+                    player,
                     resident,
                     sent: None,
                 };
@@ -51,7 +58,16 @@ impl Runtime {
     /// 每拍在名册之后：在看的连接各比一次，和上次发的不一样才发。
     pub(crate) fn publish_details(&mut self, clients: &Clients) {
         for (connection, watch) in &mut self.watchers.0 {
-            let detail = self.driver.runtime.detail(&self.world, &watch.resident);
+            let mut detail = self.driver.runtime.detail(&self.world, &watch.resident);
+            if !self
+                .avatar_control
+                .can_read_private(watch.player, &watch.resident)
+            {
+                if let Some(view) = &mut detail {
+                    view.goals.clear();
+                    view.memories.clear();
+                }
+            }
             if watch.sent.as_ref() == Some(&detail) {
                 continue;
             }

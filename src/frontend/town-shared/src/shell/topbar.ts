@@ -103,8 +103,7 @@ export function installSpeedBar(
 export type SpeedBar = ReturnType<typeof installSpeedBar>
 
 /**
- * 菜单里的「选择小镇」：先交还化身控制，再保存并关闭小镇，然后离开。同时只运行一个小镇，退出就关；
- * 直接关掉网页也发一下关闭（刷新页面时新页面会重新打开它），从浏览器的后退缓存回来就重新载入。
+ * 返回选镇先交还控制。多人世界在页面离开后继续运行；旧单机按凭证保存关闭。
  */
 export function installBackToMaps(
   selectedMap: MapEntry,

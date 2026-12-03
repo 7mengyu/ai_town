@@ -12,6 +12,7 @@ import { bottomSheet, type Snap } from './sheet'
 import './style.css'
 
 interface ChromeDeps {
+  multiplayer: boolean
   speeds: SpeedBar
   /** 世界观已设好、连接正常：切回前台时才恢复速度 */
   worldReady: () => boolean
@@ -74,7 +75,7 @@ export function installMobileChrome(d: ChromeDeps) {
     }
     syncDock()
   })
-  const avatarBtn = entry('avatar', 'avatar', '化身', () => {
+  const avatarBtn = entry('avatar', 'avatar', d.multiplayer ? '选角' : '化身', () => {
     closePopover()
     // 进入对话框在地图中间，先收起压在它上面的村民卡和事件列表
     d.infoPanel.collapse()

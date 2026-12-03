@@ -363,6 +363,9 @@ impl Runtime {
         name: &str,
         appearance: &Appearance,
     ) -> Result<(), AvatarFailure> {
+        if self.connection_players.contains_key(&connection) {
+            return Err(AvatarFailure::Rejected("请在角色页选择居民进入小镇".into()));
+        }
         if let Some(holder) = self.avatar_control.holder_of(kernel::avatar::ID) {
             return if holder == connection {
                 Ok(())

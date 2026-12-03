@@ -31,7 +31,7 @@ test('players log in to see only the worlds they joined', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'town-accounts-'))
   let m
   try {
-    m = await startManager(root)
+    m = await startManager(root, { maxRunning: 1 })
     // 没登录：世界列表被拒
     const anonymous = await call(m.origin, '/api/towns')
     assert.equal(anonymous.status, 401)
@@ -78,6 +78,16 @@ test('players log in to see only the worlds they joined', async () => {
       visible.map((town) => town.id),
       ['default-town']
     )
+    // A 镇已由管理员打开，另一账号合法打开自己的 B 镇时也不能挤掉 A。
+    await m.api('/spring-valley/open', {})
+    const open = () =>
+      call(m.origin, '/api/towns/default-town/open', { method: 'POST', cookie: player, body: {} })
+    const full = await open()
+    assert.equal(full.status, 409, '运行槽已满应明确拒绝新的冷启动')
+    assert.equal((await m.api('')).towns.find((town) => town.id === 'spring-valley').running, true)
+    assert.ok((await m.api('/spring-valley/open', {})).endpoint)
+    await m.api('/spring-valley/close', {})
+    assert.equal((await open()).status, 200)
     // 管理员指派房主后，房主在列表里看到 canManage，并能自己查看、重置邀请码
     const assigned = await call(m.origin, '/api/admin/towns/default-town/owner', {
       method: 'POST',

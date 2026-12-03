@@ -1,3 +1,4 @@
+import { newId } from 'town-shared/ids'
 import type { Atlas } from 'town-shared/mapDocument'
 import type { ServerMsg } from 'town-shared/protocol'
 import { el } from 'town-shared/svg'
@@ -48,7 +49,7 @@ export class WeatherLayer {
   ) {
     const W = atlas.canvas.width,
       H = atlas.canvas.height
-    const id = `weather-mask-${crypto.randomUUID()}`
+    const id = `weather-mask-${newId()}`
     const mask = el('mask', {
       id,
       maskUnits: 'userSpaceOnUse',

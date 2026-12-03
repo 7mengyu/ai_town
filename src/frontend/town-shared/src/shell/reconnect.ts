@@ -34,8 +34,7 @@ export function createReconnectHint(map: HTMLElement) {
       say(reopened ? '已重新连上小镇，世界从刚才的存档接着来' : '已重新连上小镇', '')
       timer = window.setTimeout(() => (hint.hidden = true), BACK_SHOWN)
     },
-    /** 另一个页面进了别的小镇，这里先停了：说清原因，回不回来由玩家决定 */
-    displaced(message: string, comeBack: () => Promise<void>) {
+    unavailable(statusCode: number, message: string) {
       window.clearTimeout(timer)
       hint.hidden = true
       $('conn-text').textContent = '已停下'
@@ -44,31 +43,11 @@ export function createReconnectHint(map: HTMLElement) {
       // 卡片上的按下不能漏给地图，否则会被当成拖动的起点，按钮点不动
       for (const type of ['pointerdown', 'dblclick', 'wheel'])
         card.addEventListener(type, (e) => e.stopPropagation())
-      const status = el('p', '', 'dim')
-      const back = button(
-        '回到这个小镇',
-        () => {
-          back.disabled = true
-          status.textContent = '正在打开…'
-          comeBack().then(
-            () => card.remove(),
-            (error: Error) => {
-              back.disabled = false
-              status.textContent = error.message
-            }
-          )
-        },
-        'primary'
+      const login = statusCode === 401
+      const home = button(login ? '重新登录' : '返回选镇', () =>
+        location.assign(login ? './login.html' : './')
       )
-      const home = button('选择小镇', () => location.assign('./'))
-      const actions = el('div', '', 'displaced-actions')
-      actions.append(back, home)
-      card.append(
-        el('b', '这个小镇先停了'),
-        el('p', `${message}。回到这里会把那边的小镇存好关掉。`),
-        actions,
-        status
-      )
+      card.append(el('b', login ? '请重新登录' : '暂时不能进入这个小镇'), el('p', message), home)
       // 挂在页面最上层：开局向导开着时也看得到；模态对话框在最顶层，先收起来
       for (const dialog of document.querySelectorAll<HTMLDialogElement>('dialog[open]'))
         dialog.close()

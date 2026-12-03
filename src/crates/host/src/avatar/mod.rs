@@ -111,6 +111,10 @@ impl Controls {
             .filter(|c| c.lease.held_by(connection))
             .map(|c| c.actor.as_str())
     }
+    /// 单机和受信内部读取不受控制租约限制；玩家只能读当前在线持有的居民。
+    pub(crate) fn can_read_private(&self, player: Option<u64>, resident: &str) -> bool {
+        player.is_none_or(|id| self.online_actor_of(id) == Some(resident))
+    }
     pub(super) fn get_mut(&mut self, connection: u64) -> Option<&mut Control> {
         self.map.get_mut(&connection)
     }

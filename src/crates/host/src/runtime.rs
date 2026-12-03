@@ -144,6 +144,9 @@ impl Runtime {
         for (to, mut message) in outcome.messages {
             match to {
                 To::Sender => reply(&mut message),
+                To::All if matches!(message, ServerMsg::Roster { .. }) => {
+                    broadcast_roster(clients, &self.avatar_control, &message)
+                }
                 To::All => broadcast(clients, &message),
             }
         }
@@ -464,6 +467,7 @@ impl Runtime {
         clients: &Clients,
     ) -> Outcome {
         use ClientMsg::*;
+        let player = (self.multiplayer && !trusted).then_some(connection);
         match msg {
             SetWeather {
                 request_id,
@@ -699,23 +703,23 @@ impl Runtime {
                 clients,
             ),
             GetAgentConfig { resident } => self.agent_config(resident.as_deref()),
-            WatchResident { resident } => self.watch_resident(connection, resident),
+            WatchResident { resident } => self.watch_resident(connection, player, resident),
             SetPersona {
                 request_id,
                 resident,
                 text,
             } => self.set_persona(request_id, &resident, text),
-            GetDiary { resident } => self.diary(resident.as_deref()),
+            GetDiary { resident } => self.diary(player, resident.as_deref()),
             GetNotebook {
                 resident,
                 request_id,
                 query,
-            } => self.notebook(resident, request_id, &query),
+            } => self.notebook(player, resident, request_id, &query),
             GetNotebookDetail {
                 resident,
                 request_id,
                 query,
-            } => self.notebook_detail(resident, request_id, &query),
+            } => self.notebook_detail(player, resident, request_id, &query),
             GetAgentLimits => Outcome::reply(self.driver.limits_view(&self.world)),
             GetUsage => Outcome::reply(self.driver.usage_view(&self.world)),
             SetAgentLimits { request_id, limits } => self.set_agent_limits(request_id, limits),

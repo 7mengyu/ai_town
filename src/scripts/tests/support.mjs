@@ -58,7 +58,7 @@ export async function startManager(
   {
     app = root,
     web = path.join(root, 'frontend/town-2d/dist'),
-    maxRunning = 1,
+    maxRunning,
     mock = true,
     managerBinary = binary('town-manager'),
     hostBinary = binary('host'),
@@ -76,7 +76,11 @@ export async function startManager(
     managerBinary,
     [
       ...['--root', home, '--app', app, '--web', web, '--host-bin', hostBinary],
-      ...['--port', '0', '--ready-file', ready, '--max-running', String(maxRunning)],
+      '--port',
+      '0',
+      '--ready-file',
+      ready,
+      ...(maxRunning === undefined ? [] : ['--max-running', String(maxRunning)]),
       ...(mock ? ['--mock-llm'] : []),
       '--stop-on-stdin-close',
     ],
@@ -120,9 +124,7 @@ export async function startManager(
       method: body === undefined ? 'GET' : 'POST',
       headers: {
         ...(cookie ? { cookie: `town_user=${cookie}` } : {}),
-        ...(body === undefined
-          ? {}
-          : { 'content-type': 'application/json', 'x-town-client': '1' }),
+        ...(body === undefined ? {} : { 'content-type': 'application/json', 'x-town-client': '1' }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     })

@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { APPEARANCE_SET } from '../mapgen/budget.mjs'
 import { walkingHarness } from './avatar-input-support.mjs'
-import { createTown, startManager } from './support.mjs'
+import { createCharacter, createTown, startManager } from './support.mjs'
 
 test('rotated view maps WASD and stick input to world directions while click routes stay in world space', () => {
   const sent = []
@@ -122,6 +122,8 @@ test('actual WASD input adapter drives a generated world and saves its stopped p
         )
       ).ok
     )
+    const { templates } = await m.api(`/${saved.id}/characters`)
+    const { resident_id } = await createCharacter(m, saved.id, templates[0].template_id)
     const entered = await request(
       {
         type: 'avatar',
@@ -129,11 +131,7 @@ test('actual WASD input adapter drives a generated world and saves its stopped p
         request_id: 'enter',
         epoch: '',
         sequence: 1,
-        command: {
-          kind: 'enter',
-          name: '验收玩家',
-          appearance: { marker: '我', color: '#387963' },
-        },
+        command: { kind: 'possess', resident: resident_id },
       },
       (v) => v.type === 'avatar_result'
     )
@@ -183,6 +181,10 @@ test('actual WASD input adapter drives a generated world and saves its stopped p
     await new Promise((r) => setTimeout(r, 400))
     const after = await wait((v) => v.type === 'avatar_state')
     assert.deepEqual(after.state.actor.locus.at.position, p)
+    await request(
+      { type: 'set_speed', request_id: 'pause', speed: 0 },
+      (v) => v.type === 'roster' && v.speed === 0
+    )
     const leave = await request(
       {
         type: 'avatar',
@@ -195,14 +197,14 @@ test('actual WASD input adapter drives a generated world and saves its stopped p
       (v) => v.type === 'avatar_result' && v.request_id === 'leave'
     )
     assert.ok(leave.ok)
-    assert.equal(leave.state.actor.present, false)
+    assert.equal(leave.state.controlled, false)
     input.abort.abort()
     ws.close()
     await m.api(`/${saved.id}/close`, {})
     const disk = JSON.parse(await fs.readFile(path.join(root, 'towns', saved.id, 'world.json')))
-    assert.equal(disk.world.actors.player_avatar.locus.at.kind, 'offstage')
-    assert.deepEqual(disk.world.actors.player_avatar.avatar.last_locus.at.position, p)
-    assert.equal(Object.keys(disk.population.residents).length, 0)
+    assert.deepEqual(disk.world.actors[resident_id].locus.at.position, p)
+    assert.ok(disk.population.residents[resident_id])
+    assert.equal(disk.world.actors[resident_id].possession ?? null, null)
   } finally {
     input?.abort.abort()
     ws?.close()

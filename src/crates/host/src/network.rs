@@ -35,6 +35,7 @@ const INPUT_QUEUE: usize = 32;
 
 pub(crate) struct Peer {
     sender: SyncSender<String>,
+    player: bool,
     /// 同一个套接字的副本：积压超限时从这里关闭，连接线程的读写随即失败退出。
     socket: TcpStream,
     /// 还没交给模拟循环的方向输入和到达的时刻，按先后排：化身按到达时刻换方向（见 avatar/tick.rs）。
@@ -148,6 +149,7 @@ pub(crate) fn listen(
                     id,
                     Peer {
                         sender: tx,
+                        player: player.is_some(),
                         socket,
                         inputs: Vec::new(),
                     },
@@ -412,7 +414,11 @@ pub(crate) fn broadcast_roster(clients: &Clients, controls: &Controls, roster: &
     clients.tape.record(roster, &full_json);
     // 每条连接收到裁剪后的名册
     clients.peers.lock().unwrap().retain(|id, peer| {
-        let actor = controls.actor_of(*id);
+        let actor = if peer.player {
+            controls.online_actor_of(*id)
+        } else {
+            controls.actor_of(*id)
+        };
         let filtered = filter_roster(roster, actor);
         peer.deliver(*id, encode(&filtered))
     });

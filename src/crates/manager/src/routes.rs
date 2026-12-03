@@ -280,13 +280,11 @@ fn api(app: &App, req: &Request, rest: &str, get: bool) -> Result<Response, ApiE
             if !app.members.can_view(id, &user)? {
                 return Err(ApiError::new(403, "需要先加入这个世界"));
             }
-            let automatic = body(req)?["automatic"].as_bool().unwrap_or(false);
+            body(req)?;
             let _opening = app.opening();
             if app.stopping() {
                 return Err(ApiError::new(503, "应用正在退出"));
             }
-            app.refuse_displaced(id, automatic)?;
-            app.make_room(id)?;
             let _serial = app.town_lock(id);
             let mut opened = app.hosts.open(
                 &app.storage,

@@ -1,6 +1,6 @@
 import type { ClientMsg, ServerMsg } from './protocol'
 import { newId } from './ids'
-import { TownDisplaced } from './townApi'
+import { TownRequestError } from './townApi'
 
 /** 保存结果：成功与否和说明 */
 export type Receipt = (ok: boolean, message: string) => void
@@ -31,8 +31,8 @@ export interface ConnectionEvents {
   disconnected(): void
   /** 连不上，正在请管理服务重新打开小镇 */
   reopening?(): void
-  /** 这个小镇被另一个页面进的小镇挤掉了：不再自动重连，等玩家决定（resume 接着连） */
-  displaced?(message: string): void
+  /** 会话失效、已无成员资格或运行槽满，等待玩家重新选择。 */
+  unavailable?(status: number, message: string): void
   local(text: string, warning?: boolean): void
 }
 
@@ -41,7 +41,6 @@ export interface GameConnection {
   connect(): void
   send(command: ClientMsg): void
   save(command: SaveCommand, receipt: Receipt): void
-  resume(next: string): void
   disconnect(): void
 }
 
@@ -68,8 +67,6 @@ export function createConnection(
   let online = false
   let failures = 0
   let stopped = false
-  /** 被另一个页面挤掉后停着，等玩家点「回到这个小镇」 */
-  let paused = false
   let verified = !identity
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined
   const pending = new Map<string, Receipt>()
@@ -116,7 +113,7 @@ export function createConnection(
     hadClose = false
   }
   function retry() {
-    if (stopped || paused) return
+    if (stopped) return
     failures++
     if (!reopen || failures % REOPEN_AFTER !== 0) {
       reconnectTimer = setTimeout(connect, 2000)
@@ -128,9 +125,10 @@ export function createConnection(
       .then(
         () => (reconnectTimer = setTimeout(connect, 1000)),
         (error) => {
-          if (error instanceof TownDisplaced) {
-            paused = true
-            events.displaced?.(error.message)
+          if (stopped) return
+          if (error instanceof TownRequestError && [401, 403, 409].includes(error.status)) {
+            stopped = true
+            events.unavailable?.(error.status, error.message)
             return
           }
           // 管理服务也没回应：过一会儿接着试
@@ -191,14 +189,6 @@ export function createConnection(
     connect,
     send,
     save,
-    /** 被挤掉后玩家选了回来：用新的地址接着连 */
-    resume(next: string) {
-      paused = false
-      failures = 0
-      endpoint = next
-      clearTimeout(reconnectTimer)
-      connect()
-    },
     disconnect() {
       stopped = true
       clearTimeout(reconnectTimer)

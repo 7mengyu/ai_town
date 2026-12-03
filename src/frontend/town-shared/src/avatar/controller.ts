@@ -44,6 +44,7 @@ export interface AvatarDeps {
   openUsage: () => void
   canManage: boolean
   admin: boolean
+  openCharacters?: () => void
   openSettings?: () => void
   /** 全镇暂停时操作条上的修复按钮，和地图上的提示卡同一个动作 */
   fixHold: (fix: HoldFix, provider: string) => void
@@ -487,7 +488,8 @@ class AvatarController {
   openDialog() {
     // 多控制者：别的页面在控制不影响本页进入，冲突由服务端回执说明
     if (!this.online) return
-    this.ui.entry.open(this.state?.actor)
+    if (this.deps.openCharacters) this.deps.openCharacters()
+    else this.ui.entry.open(this.state?.actor)
   }
 
   private closeDialog() {
@@ -515,12 +517,9 @@ class AvatarController {
       ui.showToast('后端尚未开放这张地图的接管能力', true)
       return false
     }
-    // 名册说这个村民被别的页面控制：不再发命令，直接说明
-    if (this.claimOf(resident) === 'other') {
-      ui.showToast('该村民由其他玩家控制', true)
+    // 已知被占用时先保留自己的控制，服务端回执给出当前控制者昵称。
+    if (state?.controlled && this.claimOf(resident) !== 'other' && !(await this.leave()))
       return false
-    }
-    if (this.state?.controlled && !(await this.leave())) return false
     return this.execute({ kind: 'possess', resident })
   }
 
@@ -546,6 +545,10 @@ class AvatarController {
   private enterFirst() {
     const { state } = this
     if (!this.online || !this.map.avatarSupported || !state?.supported) return false
+    if (this.deps.openCharacters) {
+      this.deps.openCharacters()
+      return false
+    }
     const actor = state.actor
     if (actor)
       void this.execute({
@@ -563,6 +566,7 @@ class AvatarController {
     const s = this.state
     return (
       this.online &&
+      !this.deps.openCharacters &&
       this.miraclesOn &&
       !!this.map.avatarSupported &&
       !!s?.supported &&
@@ -739,7 +743,13 @@ class AvatarController {
     // 手机布局据此收起底部入口和最新事件那一行
     document.documentElement.classList.toggle('avatar-controlling', controlling)
     const online = this.online
-    ui.entry.render({ supported: !ui.root.hidden, controlling, online, actor: a })
+    ui.entry.render({
+      managed: !!this.deps.openCharacters,
+      supported: !ui.root.hidden,
+      controlling,
+      online,
+      actor: a,
+    })
     ui.hud.hidden = !controlling
     if (this.deps.game) document.body.classList.toggle('player-mode', controlling)
     if (!controlling) ui.menu.hidden = true

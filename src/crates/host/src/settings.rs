@@ -210,20 +210,46 @@ impl Runtime {
         self.read_resident(resident, |rt, id| rt.agent_config_msg(id))
     }
 
-    pub(crate) fn diary(&mut self, resident: Option<&str>) -> Outcome {
-        self.read_resident(resident, |rt, id| ServerMsg::Diary {
-            resident: rt.population.residents[id].name.clone(),
-            days: rt.world.diary(id),
+    pub(crate) fn diary(&mut self, player: Option<u64>, resident: Option<&str>) -> Outcome {
+        self.read_resident(resident, |rt, id| {
+            let mut days = rt.world.diary(id);
+            if !rt.avatar_control.can_read_private(player, id) {
+                for day in &mut days {
+                    day.thoughts.clear();
+                    day.summary = None;
+                }
+            }
+            ServerMsg::Diary {
+                resident: rt.population.residents[id].name.clone(),
+                days,
+            }
         })
+    }
+
+    fn notebook_resident(
+        &self,
+        player: Option<u64>,
+        resident: &str,
+    ) -> Result<&host::population::Registration, HostError> {
+        let registration = self.population.find(Some(resident))?;
+        if self
+            .avatar_control
+            .can_read_private(player, &registration.id)
+        {
+            Ok(registration)
+        } else {
+            Err(HostError::Rejected("只能读取当前控制角色的私人笔记".into()))
+        }
     }
 
     pub(crate) fn notebook(
         &mut self,
+        player: Option<u64>,
         resident: String,
         request_id: String,
         query: &NotebookQuery,
     ) -> Outcome {
-        let result = self.population.find(Some(&resident)).and_then(|r| {
+        let result = self.notebook_resident(player, &resident).and_then(|r| {
             Ok(self
                 .driver
                 .runtime
@@ -243,11 +269,12 @@ impl Runtime {
 
     pub(crate) fn notebook_detail(
         &mut self,
+        player: Option<u64>,
         resident: String,
         request_id: String,
         query: &NotebookDetailQuery,
     ) -> Outcome {
-        let result = self.population.find(Some(&resident)).and_then(|r| {
+        let result = self.notebook_resident(player, &resident).and_then(|r| {
             Ok(self
                 .driver
                 .runtime

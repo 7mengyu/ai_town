@@ -81,15 +81,7 @@ export function startGameShell(
       panels.registry.disconnected()
     },
     reopening: () => reconnect.reopening(),
-    // 另一个页面进了别的小镇：说清原因，玩家点「回到这个小镇」才重新打开（会挤掉那边）
-    displaced: (message) =>
-      reconnect.displaced(message, async () => {
-        const entry = await reopenTown(selectedMap.id, false)
-        if (entry.mapHash !== selectedMap.mapHash) throw new Error('地图已变化')
-        selectedMap.endpoint = entry.endpoint
-        selectedMap.lease = entry.lease
-        connection.resume(entry.endpoint)
-      }),
+    unavailable: reconnect.unavailable,
     local: (text, warning) => events.pushLocal(text, warning),
   }
   // 重演录像时不连世界，连接换成录像（town-2d 的 replay/）
@@ -214,6 +206,7 @@ export function startGameShell(
   })
   const back = installBack(panels)
   const chrome = installMobileChrome({
+    multiplayer,
     speeds: panels.speeds,
     worldReady: () =>
       !multiplayer && panels.worldSettings.online() && !!panels.worldSettings.state()?.ready,

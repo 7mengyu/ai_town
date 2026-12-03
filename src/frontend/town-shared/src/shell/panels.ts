@@ -255,6 +255,7 @@ export function createPanels(input: ShellInputs) {
   // 点「开始」前：还没连模型先请玩家连上，连上了但有人没选模型就地问一句（modelWait.ts）
   if (admin) pages.speeds.setGate((go) => modelWait.gate(go))
   const avatar = createAvatar({
+    openCharacters: multiplayer ? pages.characters.open : undefined,
     canManage,
     admin,
     send,

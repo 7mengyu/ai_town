@@ -23,7 +23,7 @@ async function until(predicate, description) {
 }
 
 // 只替换浏览器 DOM/画像，不替换开局、世界设定、选择控件或任何持久化规则。
-function browserDom(fetch) {
+function browserDom(fetch, crypto = { randomUUID }, globals = {}) {
   class Element {
     children = []
     attributes = new Map()
@@ -52,6 +52,9 @@ function browserDom(fetch) {
     constructor(tag) {
       this.tag = tag
     }
+    add(option) {
+      this.append(option)
+    }
     append(...children) {
       this.children.push(...children)
     }
@@ -70,6 +73,7 @@ function browserDom(fetch) {
     toggleAttribute() {}
     addEventListener() {}
     after() {}
+    blur() {}
     focus() {}
     select() {}
     showModal() {
@@ -109,6 +113,7 @@ function browserDom(fetch) {
     documentElement: new Element('html'),
     addEventListener() {},
     removeEventListener() {},
+    createElementNS: (_, tag) => new Element(tag),
     createElement: (tag) => new Element(tag),
     createTextNode: (text) => text,
     getElementById: (id) => body.querySelector(`#${id}`),
@@ -128,7 +133,16 @@ function browserDom(fetch) {
       fetch,
       AbortController,
       Option: Element,
+      cancelAnimationFrame() {},
+      ResizeObserver: class {
+        observe() {}
+      },
+      HTMLInputElement: Element,
+      HTMLSelectElement: Element,
+      HTMLElement: Element,
       window: {
+        setTimeout,
+        clearTimeout,
         addEventListener() {},
         setInterval: () => 1,
         clearInterval() {},
@@ -139,7 +153,7 @@ function browserDom(fetch) {
         setItem: (key, value) => storage.set(key, value),
       },
       console,
-      crypto: { randomUUID },
+      crypto,
       setTimeout(callback, ms) {
         const timer = setTimeout(() => {
           timers.delete(timer)
@@ -164,8 +178,9 @@ function browserDom(fetch) {
           path.join(root, 'frontend/town-shared/src'),
           path.resolve(path.dirname(filename), dependency === '.' ? './index' : dependency)
         )
-        return load(`${resolved}.ts`)
+        return load(resolved.endsWith('.ts') ? resolved : `${resolved}.ts`)
       },
+      ...globals,
     }
     vm.runInNewContext(
       ts.transpileModule(readFileSync(filename, 'utf8'), {
@@ -179,7 +194,144 @@ function browserDom(fetch) {
   return { body, document, load, timers }
 }
 
-test('多人角色页可以返回地图，迟到的接管回执保留当前页面', async () => {
+test('局域网 HTTP 页面可以连续接管和交还角色', async () => {
+  const { load } = browserDom(undefined, {})
+  const receipts = []
+  const commands = load('avatar/commands.ts').createAvatarCommands({
+    context: () => ({ online: true, world: 'town', state: null }),
+    nextSequence: () => receipts.length + 1,
+    stopMoving() {},
+    showToast: assert.fail,
+    send(message) {
+      receipts.push(message.request_id)
+      commands.settle(message.request_id, true)
+    },
+  })
+  assert.equal(await commands.execute({ kind: 'possess', resident: 'resident' }), true)
+  assert.equal(await commands.execute({ kind: 'leave' }), true)
+  assert.equal(new Set(receipts).size, 2)
+})
+
+test('局域网 HTTP 天气面板能确认修改并继续提交', () => {
+  const { body, document, load } = browserDom(undefined, {})
+  const clock = document.createElement('div')
+  clock.id = 'hud-clock'
+  body.append(clock)
+  const sent = []
+  const panel = load('weather/panel.ts').createWeatherPanel(
+    (m) => sent.push(m),
+    { weatherSupported: true },
+    false,
+    true
+  )
+  const environment = { world_id: 'town', revision: 1, kind: 'clear', mode: 'natural' }
+  panel.connected()
+  panel.handleMsg({ type: 'world_settings', state: { world_id: 'town', ready: true } })
+  panel.handleMsg({ type: 'roster', clock: 'D1 08:00', environment })
+  const dialog = body.querySelector('dialog')
+  dialog.querySelector('[data-kind]').value = 'snow'
+  dialog.querySelector('[data-fixed]').onclick()
+  assert.equal(sent[0].kind, 'snow')
+  panel.handleMsg({
+    type: 'weather_saved',
+    request_id: sent[0].request_id,
+    world_id: 'town',
+    environment: { ...environment, kind: 'snow', revision: 2 },
+    message: '天气已保存',
+  })
+  dialog.querySelector('[data-natural]').onclick()
+  assert.equal(sent[1].expected_revision, 2)
+  assert.notEqual(sent[1].request_id, sent[0].request_id)
+  panel.dispose()
+})
+
+test('从地图接管已占用的居民时显示在线控制者昵称', async () => {
+  const { body, document, load } = browserDom()
+  const map = document.createElement('div')
+  map.id = 'map'
+  body.append(map)
+  const state = { world_id: 'town', supported: true, controlled: false, actor: null }
+  const avatar = load('avatar/controller.ts').createAvatar({
+    map: { avatarSupported: true },
+    player: 'me',
+    places: [],
+    send(message) {
+      if (message.type !== 'avatar') return
+      const occupied = message.command.kind === 'possess'
+      avatar.handleMsg({
+        type: 'avatar_result',
+        request_id: message.request_id,
+        state,
+        ok: !occupied,
+        code: occupied ? 'occupied' : 'ok',
+        message: occupied ? '该村民正由 小满 控制' : '',
+      })
+    },
+  })
+  avatar.connected()
+  avatar.handleMsg({ type: 'world_settings', state })
+  avatar.handleMsg({
+    type: 'roster',
+    sim_minutes: 0,
+    locales: [{ members: [{ id: 'resident', controlled_by: 'another' }] }],
+  })
+  assert.equal(await avatar.possess('resident'), false)
+  assert.match(map.querySelector('.avatar-toast').textContent, /小满/)
+})
+
+test('重连时保留临时重试和合法续签，访问撤销后给出明确去向', async () => {
+  for (const status of [401, 403, 503]) {
+    const timers = []
+    const sockets = []
+    const notices = []
+    const { load } = browserDom(
+      async () => Response.json({ error: '测试回执' }, { status }),
+      {},
+      {
+        setTimeout(callback) {
+          timers.push(callback)
+        },
+        WebSocket: class {
+          constructor(url) {
+            this.url = url
+            sockets.push(this)
+          }
+        },
+      }
+    )
+    const reopen = load('townApi.ts').reopenTown
+    let renewed = false
+    const connection = load('connection.ts').createConnection(
+      'old',
+      {
+        unavailable: (code) => notices.push(code),
+      },
+      undefined,
+      () => (renewed ? Promise.resolve('renewed') : reopen('town').then((t) => t.endpoint))
+    )
+    connection.connect()
+    sockets.at(-1).onclose()
+    timers.shift()()
+    sockets.at(-1).onclose()
+    await new Promise(setImmediate)
+    if (status === 503) {
+      assert.equal(timers.length, 1)
+      renewed = true
+      timers.shift()()
+      sockets.at(-1).onclose()
+      timers.shift()()
+      sockets.at(-1).onclose()
+      await new Promise(setImmediate)
+      timers.shift()()
+      assert.equal(sockets.at(-1).url, 'renewed')
+    } else {
+      assert.deepEqual(notices, [status])
+      assert.equal(timers.length, 0)
+    }
+  }
+})
+
+async function checkLatePossession(reopen) {
   const template = {
     template_id: 'tpl_mobile',
     version: 1,
@@ -203,7 +355,7 @@ test('多人角色页可以返回地图，迟到的接管回执保留当前页�
       posted = [url, JSON.parse(request.body)]
       return Response.json({ binding })
     }
-    return Response.json({ binding: null, templates: [template] })
+    return Response.json({ binding: posted ? binding : null, templates: [template] })
   })
   for (const id of [
     'obs-view',
@@ -258,7 +410,8 @@ test('多人角色页可以返回地图，迟到的接管回执保留当前页�
   assert.equal(requestedResident, binding.resident_id)
 
   back.onclick()
-  usage.open()
+  if (reopen) characters.open()
+  else usage.open()
   assert.equal(map.hidden, true)
   possession.resolve(true)
   await until(
@@ -267,10 +420,12 @@ test('多人角色页可以返回地图，迟到的接管回执保留当前页�
   )
   assert.equal(controlledResident, binding.resident_id)
   assert.equal(page.querySelector('h2').textContent, '你的角色：小满')
-  assert.equal(view.hidden, true)
-  assert.equal(usageView.hidden, false)
+  assert.equal(view.hidden, !reopen)
+  if (!reopen) assert.equal(usageView.hidden, false)
   assert.equal(map.hidden, true)
-})
+}
+test('迟到的接管回执保留消耗页', () => checkLatePossession(false))
+test('迟到的接管回执保留重新打开的角色页', () => checkLatePossession(true))
 
 function page(
   prefab,

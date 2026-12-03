@@ -26,8 +26,6 @@ struct Record {
     port: u16,
     /// 内部管理连接用的地址（固定 127.0.0.1，带 session）。
     endpoint: String,
-    /// 最近一次有人进这个小镇的时间：跑满了先关最久没进过的
-    used: Instant,
     /// 最近一次打开的凭证：每次打开都换一个，关闭时拿它核对，刷新后旧页面晚到的关闭就不算数
     lease: String,
 }
@@ -97,21 +95,9 @@ impl Hosts {
             >= self.max_running
     }
 
-    /// 除了 except 之外最久没人进过的运行中小镇
-    pub fn least_recent(&self, except: &str) -> Option<String> {
-        let mut running = self.running.lock().unwrap();
-        running
-            .iter_mut()
-            .filter_map(|(id, record)| {
-                (id.as_str() != except && alive(&mut record.child)).then_some((id, record))
-            })
-            .min_by_key(|(_, record)| record.used)
-            .map(|(id, _)| id.clone())
-    }
-
     /// 打开小镇：已在运行就核对身份后直接返回，否则启动 host 并等它写就绪文件。
     /// 调用方把各次打开排成一个接一个（App::opening），正在启动的小镇不在 running 里，
-    /// 并排着启动的话这里的名额检查拦不住；同一小镇的开关也由调用方串行，跑满时由调用方先腾出位置。
+    /// 并排着启动的话这里的名额检查拦不住；同一小镇的开关也由调用方串行。
     /// `player_id` 是当前登录用户，用于签发玩家专属 token；`host` 是发起请求的 Host 头，
     /// 决定返回给浏览器的世界地址用哪个主机名。
     pub fn open(
@@ -132,7 +118,6 @@ impl Hosts {
                 if record.closing.is_some() {
                     return Err(ApiError::bad("世界仍在保存关闭，请稍后重试关闭"));
                 }
-                record.used = Instant::now();
                 record.lease = lease.clone();
             }
             verify(&endpoint, id, &map.hash)?;
@@ -148,10 +133,13 @@ impl Hosts {
             );
         }
         if self.full() {
-            return Err(ApiError::bad(format!(
-                "同时运行的小镇已达 {} 个，请关闭其他小镇",
-                self.max_running
-            )));
+            return Err(ApiError::new(
+                409,
+                format!(
+                    "同时运行的小镇已达 {} 个，请联系房主或管理员关闭一个世界后再试",
+                    self.max_running
+                ),
+            ));
         }
         let dir = storage.town(id)?;
         let ready = dir.join("host-ready.json");
@@ -240,7 +228,6 @@ impl Hosts {
                 closing: None,
                 port,
                 endpoint: endpoint.clone(),
-                used: Instant::now(),
                 lease: lease.clone(),
             },
         );

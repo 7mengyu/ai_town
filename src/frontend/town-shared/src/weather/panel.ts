@@ -1,3 +1,4 @@
+import { nextRequestId } from '../ids'
 import type { GameMap } from '../gameMap'
 import type { ClientMsg, ServerMsg } from '../protocol'
 import {
@@ -128,7 +129,7 @@ export function createWeatherPanel(
     pending = {
       type: 'set_weather',
       world_id: view.world_id,
-      request_id: crypto.randomUUID(),
+      request_id: nextRequestId(),
       expected_revision: view.revision,
       mode,
       ...(mode === 'fixed' && isWeatherKind(kind.value) ? { kind: kind.value } : {}),

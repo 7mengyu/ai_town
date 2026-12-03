@@ -312,15 +312,6 @@ impl Storage {
         (text("name"), description, creation)
     }
 
-    /// 小镇显示的名字；地图读不出时用编号。
-    pub fn name(&self, id: &str) -> String {
-        self.map(id)
-            .map(|map| self.labels(id, &map.document).0)
-            .ok()
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| id.to_owned())
-    }
-
     /// 内置小镇：随应用发的（BUILTIN_TOWNS），和预制玩法的 prefab-<编号>（第一次选中时生成，只能重新开始）
     pub fn can_delete(&self, id: &str) -> bool {
         builtin_map(id).is_none() && !id.starts_with("prefab-")

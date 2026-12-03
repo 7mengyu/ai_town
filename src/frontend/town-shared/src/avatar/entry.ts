@@ -158,6 +158,7 @@ export function createAvatarEntry(
      *  supported：这个世界开放了化身控制。别的页面控制着角色不再禁用这里：
      *  多控制者各进各的，冲突由服务端回执说明。 */
     render(view: {
+      managed: boolean
       supported: boolean
       controlling: boolean
       online: boolean
@@ -169,11 +170,16 @@ export function createAvatarEntry(
       pill.pill.disabled = !view.online
       pill.text.textContent = !view.online
         ? '等小镇连上…'
-        : view.actor
-          ? '继续化身'
-          : '进入化身'
-      pill.pill.title =
-        view.actor && view.online ? `回到小镇，继续扮演${view.actor.name}` : ENTRY_TITLE
+        : view.managed
+          ? '选择角色'
+          : view.actor
+            ? '继续化身'
+            : '进入化身'
+      pill.pill.title = view.managed
+        ? '选择或收回自己的角色'
+        : view.actor && view.online
+          ? `回到小镇，继续扮演${view.actor.name}`
+          : ENTRY_TITLE
       const next = view.supported && !pill.pill.disabled
       if (next !== available) {
         available = next

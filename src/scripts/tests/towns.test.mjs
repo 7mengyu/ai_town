@@ -1,4 +1,4 @@
-// 管理服务（crates/manager）带着真的世界进程：小镇的保存、打开、互相隔离、重启后接着来、删除，和只开一个小镇的规矩。
+// 管理服务（crates/manager）带着真的世界进程：小镇的保存、打开、互相隔离、重启后接着来、删除，以及并发运行上限。
 // 建镇要求、预览改名、建镇说明的校验在 crates/manager/tests/http.rs，不在这里重复。
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -59,8 +59,8 @@ test('saved towns open in isolated worlds, come back after a restart, and are de
     await fs.writeFile(path.join(retired, 'world.json'), oldSave)
     // 访达复制文件夹的默认名：编号不合规的目录不进列表，也不挡住别的小镇
     await fs.mkdir(path.join(root, 'towns/default-town 2'))
-    // 这一段同时开两个小镇，验证两个世界互相隔离；产品里同时只运行一个
-    m = await startManager(root, { maxRunning: 2 })
+    // 以管理服务默认配置同时开两个隔离的世界。
+    m = await startManager(root)
     const { api } = m
     // 随应用发的内置小镇第一次运行就都在，排在最前；旧 3D 存档不进列表
     assert.deepEqual(
@@ -263,63 +263,20 @@ test('the built-in town shows the shipped name while its stored map stays untouc
     await fs.rm(root, { recursive: true, force: true })
   }
 })
-test('only one town runs at a time: entering another town closes the open one, the displaced page does not take it back by itself, a stale close from a reloaded page does not, two towns opened at once leave one running', async () => {
-  // 上次没正常退出、小镇还开着时，进另一个小镇不能报「请关闭其他小镇」，而是先把开着的那个存档关掉再换过去
+test('满槽时并发开镇只有一个成功，旧页面的关闭凭证不能关掉重新打开的镇', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'town-manager-limit-'))
   let m
   try {
-    m = await startManager(root)
-    const { api } = m
-    const settings = async (town) =>
-      (
-        await worldQuery(
-          town.endpoint,
-          { type: 'get_world_settings' },
-          (msg) => msg.type === 'world_settings'
-        )
-      ).state
-    const town = await createTown(m, spec)
-    const first = await api('/default-town/open', {})
-    const state = await settings(first)
-    const saved = await worldQuery(
-      first.endpoint,
-      {
-        type: 'set_worldview',
-        request_id: 'before-switch',
-        world_id: state.world_id,
-        expected_revision: state.revision,
-        text: '换走之前写下的世界观',
-      },
-      (msg) => msg.type === 'world_settings_saved'
-    )
-    assert.equal(saved.ok, true)
-    await api(`/${town.id}/open`, {})
-    // 只看这两个小镇（别的内置小镇一直没开）
-    const running = async () =>
-      Object.fromEntries(
-        (await api('')).towns
-          .filter((t) => t.id === 'default-town' || t.id === town.id)
-          .map((t) => [t.id, t.running])
-      )
-    assert.deepEqual(await running(), { 'default-town': false, [town.id]: true })
-    // 被挤掉的页面断线后自动重开：不抢回来（不然两个页面来回互挤），告诉它是另一个页面进了别的小镇
-    await assert.rejects(api('/default-town/open', { automatic: true }), /另一个页面打开了/)
-    assert.deepEqual(await running(), { 'default-town': false, [town.id]: true })
-    // 换回默认小镇：刚才那个被关掉，默认小镇从存档里接着来
-    const back = await api('/default-town/open', {})
-    assert.deepEqual(await running(), { 'default-town': true, [town.id]: false })
-    assert.equal((await settings(back)).worldview, '换走之前写下的世界观')
-    // 刷新：新页面先打开，旧页面离开时的关闭后到。旧凭证的关闭不算数，新页面的小镇照常开着
-    const reloaded = await api('/default-town/open', {})
-    assert.notEqual(reloaded.lease, back.lease)
-    assert.equal((await api('/default-town/close', { lease: back.lease })).closed, false)
-    assert.equal((await running())['default-town'], true)
-    assert.equal((await api('/default-town/close', { lease: reloaded.lease })).closed, true)
-    assert.equal((await running())['default-town'], false)
-    // 两个页面同时进两个小镇：正在启动的也占着名额，两个请求一个接一个地办，后办的把先开的关掉
-    await Promise.all([api('/default-town/open', {}), api(`/${town.id}/open`, {})])
-    const open = Object.entries(await running()).filter(([, on]) => on)
-    assert.equal(open.length, 1, JSON.stringify(open))
+    m = await startManager(root, { maxRunning: 1 })
+    const ids = ['default-town', 'spring-valley']
+    const results = await Promise.allSettled(ids.map((id) => m.api(`/${id}/open`, {})))
+    assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1)
+    const first = results.find((r) => r.status === 'fulfilled').value
+    const reloaded = await m.api(`/${first.id}/open`, {})
+    assert.notEqual(reloaded.lease, first.lease)
+    assert.equal((await m.api(`/${first.id}/close`, { lease: first.lease })).closed, false)
+    assert.equal((await m.api('')).towns.find((t) => t.id === first.id).running, true)
+    assert.equal((await m.api(`/${first.id}/close`, { lease: reloaded.lease })).closed, true)
   } finally {
     await m?.stop()
     await fs.rm(root, { recursive: true, force: true })
@@ -378,13 +335,13 @@ test('safe close: failed saves preserve the same live world, block switching, an
   let m
   let tmp
   try {
-    m = await startManager(root)
+    m = await startManager(root, { maxRunning: 1 })
     const { town, file, pid, previous } = await advancingTown(m, root)
     tmp = file + '.tmp'
     await fs.mkdir(tmp)
     const before = await roster(town)
     await assert.rejects(m.api('/default-town/close', { lease: town.lease }), /保存失败.*仍在运行/)
-    await assert.rejects(m.api('/spring-valley/open', {}), /保存失败.*仍在运行/)
+    await assert.rejects(m.api('/spring-valley/open', {}), /同时运行的小镇已达/)
     const towns = (await m.api('')).towns
     assert.equal(towns.find((t) => t.id === 'default-town').running, true)
     assert.equal(towns.find((t) => t.id === 'spring-valley').running, false)

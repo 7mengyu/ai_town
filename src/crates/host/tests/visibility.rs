@@ -205,7 +205,7 @@ fn recording_preserves_full_roster_with_thoughts() {
 }
 
 /// 从录像目录读取全部行
-fn reel_lines(dir: &std::path::Path) -> Vec<Value> {
+pub(super) fn reel_lines(dir: &std::path::Path) -> Vec<Value> {
     let mut lines = Vec::new();
     for entry in fs::read_dir(dir).unwrap().flatten() {
         let path = entry.path();
