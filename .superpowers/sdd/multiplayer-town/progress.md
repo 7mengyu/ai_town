@@ -58,3 +58,23 @@ Task 2: fix round 1/5 starting (1 open — I1 同拍查询与广播缓存时序�
 Task 2: fix round 1/5 (1 addressed, 0 open — I1 已解决，新增问题 0；commits 999fc581..a7b920de).
 Task 2: complete (commits 3fd14322..a7b920de, review clean). 实现 999fc581、修复 a7b920de；原完整串行 Rust 257 通过、pnpm 59 通过/2 平台跳过；修复后 4 个名单相关测试及 fmt 通过。真实双页与窄屏手工验收按用户要求留到最后统一执行，未宣称已验收。
 - T4.2 规格/质量初审和 I1 范围复核均已收口；复核无新增问题，无 deferred minor。
+Task 3: starting (base d9e1c7c6), fresh implementer t43_implement. T4.2已向用户报告小阶段完成；按计划继续权限与世界隔离，T4.5最后讨论。
+Task 3: Ruling: token.world_id 绑定稳定 town_id 授权域；population.world_id 保持为重置可变的存档世代，继续拒绝陈旧写入 — manager 的身份核对与成员目录按 town_id，运行中 reset 会刷新 Population — 若错误地要求重置即注销身份，后续需增加世代授权失效及页面重取凭据；当前保持同镇已授权连接可继续。
+Task 3: Ruling: manager 显式传数据根，host 只读既有原子 users.json/members.json 投影；握手与管理命令即时校验，存量连接定期复核禁用/成员并关闭 — 避免短期token内静态角色长期保留撤销权限 — 若管理服务数据结构变更，需同步投影与回归。
+Task 3: Ruling: 维持全服角色库仅服务器管理员维护，同步移除房主世界内管理的矛盾承诺 — T4.3计划明确允许此分支，复用既有管理后台最小实现 — 如后续确需房主管库，需新增对应受限入口与服务端校验。
+- T4.3关键RED已确认缺失功能：普通成员设置世界返回成功、非管理员房主可读model_config；修复后4条host关键集成测试通过。
+- 前端RED发现多人页主动离开/pagehide发close、手机后台自动暂停共享世界；已按房主离场世界继续运行的要求修复，2条前端回归GREEN。T4.4沿用此行为，不重复实现。
+Task 3: Ruling: 多人管理员与非管理员房主统一走世界观首次设置和manager角色面板，保留管理员全局模型配置及预制小镇开局 — 旧管理员向导直接JoinResident/写模板，与阶段3明确禁止玩家身份直建的边界冲突，先前本来不能完成 — 如以后需要管理员直接批量导入AI居民，需另建受控入口，不为旧向导放开玩家写边界。
+- T4.3 实现提交 f99feba45ce043c1fe2190ee52082abb897725b8；完整Rust串行262通过、前端62通过/2个既有Windows mkfifo跳过、fmt/typecheck/build通过，只有既有Vite大包提示。源码已提交且无未提交源改动。
+- 按用户提醒重读Agent.md并要求实现者Ponytail自查；实施报告记录复用和最小化方案，独立评审另查接口/权限链、导入、测试等约束。
+Task 3: implemented (base d9e1c7c6, head f99feba4), independent review t43_review in progress. DONE_WITH_CONCERNS仅涉及统一手工验收、规模负载和旧短期令牌刷新，未报告实现正确性阻塞。
+- T4.3初审：规格未通过、质量Needs fixes。I1 Important：Content嵌套写命令被归为所有成员可执行，可修改/撤下共享作品。I2 Important：物品栏/地图道具详情二级入口仍可打开管理界面。交回原实现者先RED后修，fix base f99feba4。
+Task 3: minor (deferred): 移出本镇/账号失效后401/403被当作普通网络故障，页面持续重试，缺少返回选镇或登录提示；服务端拒绝有效。最终全分支评审应核对是否需在验收前修正。
+Task 3: fix round 1/5 starting (2 open — Content作品写权限、道具详情管理入口；base f99feba4).
+Task 3: Ruling: 保留已控制、在场存活角色向当前处所公告栏创建新公告的既有行为；服务端确认受控角色与署名/处所，board非空并沿用kernel栏/处所/新id校验；旁观者及普通成员的修订/撤下、无角色归属创建仍拒绝 — 实查avatar/bulletin.ts正常角色动作复用Content::Create，笼统拦截Create会违反玩家通过角色交流的既有语义 — 若角色与处所核对不足，可能允许假冒署名或远程张贴，需覆盖拒绝回归并由范围复核核验。
+- T4.3 fix实现 ff18aee910fd5e3b8ab30f12423435969c3b1514；真实Content旁观写入RED后GREEN，保留已控角色张贴并拒绝冒名/异地；道具两入口真实DOM先RED后GREEN。managed_5通过、完整pnpm63通过/2既有Windows跳过、fmt/typecheck/build通过；原262全量为f99feba4提交的证据，未冒称修复后全量。
+- 范围复核 t43_fix_review已派发，仅I1/I2及fix新增破坏；Minor3留最终核对。
+Task 3: fix round 1/5 (1 addressed, 1 open — I2道具入口已解决；I1角色租约离线但仍在重连窗口时actor_of仍返回角色，Content::Create缺少在线持有判断；commits f99feba4..ff18aee9). 新增独立问题0。
+Task 3: fix round 2/5 starting (1 open — I1在线控制校验；base ff18aee9).
+Task 3: fix round 2/5 (1 addressed, 0 open — I1在线控制已解决；commits ff18aee9..c238200d). 新增问题0，I2上一轮已通过。
+Task 3: complete (commits d9e1c7c6..c238200d, 1 minor deferred). 实现f99feba4、修复ff18aee9/c238200d；初始完整Rust262通过，修复后managed_5通过与在线租约回归1通过；最新前端全量63通过/2平台跳过，fmt/typecheck/build通过。全部Important已收口，Minor3撤销访问后重试提示留最后核对，手工验收未执行。
