@@ -2,13 +2,8 @@
 // 成功后按 next 参数回到原页面；next 只接受以 / 开头且不以 // 开头的站内地址
 import { el } from 'town-shared/dom'
 import { errorText } from 'town-shared/format'
+import { safeNext } from './loginNext'
 import './launcher/account.css'
-
-/** 校验 next 参数：只接受以 / 开头且不以 // 开头的站内路径 */
-export function safeNext(raw: string): string {
-  if (raw.startsWith('/') && !raw.startsWith('//')) return raw
-  return '/'
-}
 
 async function signIn(nickname: string, password: string): Promise<void> {
   const response = await fetch('/api/auth/login', {

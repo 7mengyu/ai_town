@@ -25,8 +25,22 @@ const canonical = (value) =>
       : v
   )
 const distinct = (list) => list.filter((item, i) => i === 0 || item !== list[i - 1])
+/** 录像存完整名册（含 thought），页面旁观时收不到 thought。比对时从录像名册去掉 thought。 */
+const stripThought = (roster) => {
+  if (!roster || !roster.locales) return roster
+  return {
+    ...roster,
+    locales: roster.locales.map((locale) => ({
+      ...locale,
+      members: (locale.members ?? []).map((m) => {
+        const { thought, ...rest } = m
+        return rest
+      }),
+    })),
+  }
+}
 
-test('录下的一卷读回来，页面当时收到的名册和世界日志一份不差', () => {
+test('录下的一卷读回来，页面当时收到的名册（除 thought 外）和世界日志一份不差', () => {
   assert.ok(
     fs.existsSync(sample),
     `缺少 ${sample}：先运行 cargo test -p host --test host recording`
@@ -47,7 +61,9 @@ test('录下的一卷读回来，页面当时收到的名册和世界日志一�
     .filter(Boolean)
     .map((line) => JSON.parse(line))
   const rosters = (list) => distinct(list.filter((m) => m.type === 'roster').map(canonical))
-  const reel = rosters(recorded)
+  // 录像存完整名册（含 thought），比对前去掉 thought 再与页面收到的公开名册比对
+  const rostersWithoutThought = (list) => rosters(list.map(stripThought))
+  const reel = rostersWithoutThought(recorded)
   const live = rosters(received)
   assert.ok(live.length >= 10, `页面只收到 ${live.length} 份不同的名册`)
   const from = reel.indexOf(live[0])

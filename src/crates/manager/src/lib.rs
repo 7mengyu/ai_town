@@ -325,7 +325,7 @@ fn serve(options: Options, storage: Storage) -> Result<(), String> {
         options.bind,
         options.root.display()
     );
-    let login_guard = login_guard::LoginGuard::new(options.root.clone());
+    let login_guard = login_guard::LoginGuard::new(options.root.clone()).map_err(|e| e.message)?;
     let app = Arc::new(App {
         options,
         storage,

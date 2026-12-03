@@ -230,13 +230,7 @@ impl Auth {
 
     /// 登录成功返回用户与会话 token；昵称或口令错、账号被禁用都给同一句提示。
     /// 账号不存在也走一遍哈希，响应时间不泄露账号是否存在。
-    /// ip 用于登录失败锁定检查与记录。
-    pub fn login(
-        &self,
-        _ip: &str,
-        nickname: &str,
-        password: &str,
-    ) -> Result<(User, String), ApiError> {
+    pub fn login(&self, nickname: &str, password: &str) -> Result<(User, String), ApiError> {
         let users = self.read_users()?;
         let Some(user) = users.iter().find(|u| u.nickname == nickname) else {
             let _ = hash_password(password, &[0u8; SALT_BYTES]);
@@ -258,7 +252,7 @@ impl Auth {
     ) -> Result<(User, String), ApiError> {
         // 先查锁定：若已锁定直接返回 429，不执行哈希
         app.login_guard.check(ip)?;
-        match app.auth.login(ip, nickname, password) {
+        match app.auth.login(nickname, password) {
             Ok((user, token)) => {
                 app.login_guard.record_success(ip)?;
                 Ok((user, token))

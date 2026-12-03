@@ -37,13 +37,13 @@ pub struct LoginGuard {
 }
 
 impl LoginGuard {
-    pub fn new(root: PathBuf) -> Self {
+    pub fn new(root: PathBuf) -> Result<Self, ApiError> {
         let guard = Self {
             root,
             records: Mutex::new(HashMap::new()),
         };
-        let _ = guard.load();
-        guard
+        guard.load()?;
+        Ok(guard)
     }
 
     /// 归一化 IP：IPv4 映射的 IPv6 按 IPv4 记录
@@ -158,5 +158,23 @@ impl LoginGuard {
         records.remove(&ip);
         drop(records);
         self.save()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_corrupt_lock_file_blocks_startup_instead_of_clearing_locks() {
+        let dir = std::env::temp_dir().join(format!(
+            "town-login-lock-corrupt-{}-{}",
+            std::process::id(),
+            unix_now()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("login-locks.json"), "{not json").unwrap();
+        assert!(LoginGuard::new(dir.clone()).is_err());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
