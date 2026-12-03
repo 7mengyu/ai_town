@@ -81,6 +81,12 @@ impl Response {
             body: Vec::new(),
         }
     }
+
+    /// 给响应附一个 Set-Cookie
+    pub fn with_cookie(mut self, cookie: String) -> Self {
+        self.headers.push(("Set-Cookie".into(), cookie));
+        self
+    }
 }
 
 /// 读一个请求。连接在读到完整请求头之前关闭时返回 None。
@@ -199,6 +205,7 @@ fn reason(status: u16) -> &'static str {
         206 => "Partial Content",
         302 => "Found",
         400 => "Bad Request",
+        401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
         409 => "Conflict",

@@ -1,5 +1,6 @@
 //! 本机小镇管理服务：页面、小镇列表、按需启动世界进程。只有这一份：安卓、mac、Windows 的应用壳启动它，
 //! 电脑上 pnpm dev / preview 也是它（scripts/start-client.mjs）。建镇的生成器在网页里跑，这里校验成品、保存。
+mod auth;
 mod builtin;
 mod creation;
 pub mod error;
@@ -95,6 +96,8 @@ pub struct App {
     storage: Storage,
     hosts: Hosts,
     town_locks: TownLocks,
+    /// 用户账户：注册、登录、会话与管理员（见 auth.rs）
+    auth: auth::Auth,
     /// 用户目录里的应用配置（模型服务、密钥、道具库路径），建镇时读
     config: std::path::PathBuf,
     drafts: creation::Drafts,
@@ -240,6 +243,9 @@ pub fn run(options: Options) -> Result<(), String> {
 
 fn serve(options: Options, storage: Storage) -> Result<(), String> {
     let config = storage::setup_config(&options.root, &options.app).map_err(|e| e.message)?;
+    // 环境变量指定的管理员每次启动都同步：不存在则创建，存在则覆盖口令
+    let auth = auth::Auth::new(options.root.clone());
+    auth.sync_admin().map_err(|e| e.message)?;
     let hosts = Hosts::new(
         options.host_bin.clone(),
         options.app.clone(),
@@ -264,6 +270,7 @@ fn serve(options: Options, storage: Storage) -> Result<(), String> {
         storage,
         hosts,
         town_locks: TownLocks::default(),
+        auth,
         config,
         drafts: creation::Drafts::default(),
         downloads: builtin::Downloads::default(),

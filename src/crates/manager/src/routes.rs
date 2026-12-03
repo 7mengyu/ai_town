@@ -39,6 +39,12 @@ fn dispatch(app: &App, req: &Request) -> Result<Response, ApiError> {
     if path == "/__session" && get {
         return session(app, req);
     }
+    if let Some(rest) = path.strip_prefix("/api/auth") {
+        return crate::auth::api(app, req, rest);
+    }
+    if let Some(rest) = path.strip_prefix("/api/admin") {
+        return crate::auth::admin_api(app, req, rest);
+    }
     if let Some(rest) = path.strip_prefix("/api/towns") {
         if let Some(secret) = &app.options.session_secret {
             if req.cookie(SESSION_COOKIE) != Some(secret.as_str()) {
@@ -75,7 +81,9 @@ fn session(app: &App, req: &Request) -> Result<Response, ApiError> {
     Ok(Response::redirect(&next, Some(cookie)))
 }
 
-fn body(req: &Request) -> Result<Value, ApiError> {
+/// 写请求的公共头校验：应用自己的请求头加 JSON 内容类型，跨站表单带不上这两个头；
+/// auth 与 admin 接口也用它
+pub(crate) fn body(req: &Request) -> Result<Value, ApiError> {
     if req.header("x-town-client") != Some("1")
         || !req
             .header("content-type")

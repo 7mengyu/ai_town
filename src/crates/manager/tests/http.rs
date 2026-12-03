@@ -2,127 +2,17 @@
 //! 静态文件读不出前端目录以外的东西。建镇时网页交上来的地图要过 host 的校验才能存成小镇。
 //! 内置模型下到一半断网能接着下，核对不上的文件不会换掉在用的模型。
 //! 真实进程、临时目录，不启动世界、不读用户数据和密钥。
+mod common;
+
+use common::{Manager, SECRET};
 use std::collections::HashMap;
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-
-const SECRET: &str = "test-session-secret";
-
-struct Manager {
-    child: Child,
-    dir: PathBuf,
-    port: u16,
-}
-
-impl Drop for Manager {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = fs::remove_dir_all(&self.dir);
-    }
-}
-
-impl Manager {
-    fn start(name: &str) -> Self {
-        Self::start_with(name, serde_json::json!({}))
-    }
-
-    /// extra 里的字段写进应用配置
-    fn start_with(name: &str, extra: serde_json::Value) -> Self {
-        let dir = std::env::temp_dir().join(format!("town-manager-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let (app, web) = (dir.join("app"), dir.join("web"));
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        fs::create_dir_all(app.join("config")).unwrap();
-        fs::create_dir_all(web.join("assets")).unwrap();
-        // 应用自带的内置地图
-        for (_, map) in manager::storage::BUILTIN_TOWNS {
-            fs::create_dir_all(app.join(map).parent().unwrap()).unwrap();
-            fs::copy(repo.join(map), app.join(map)).unwrap();
-        }
-        // 道具库和场景包用仓库里的（绝对路径）；模型服务和密钥只在临时目录里，读不到仓库的密钥
-        let data = |p: &str| repo.join(p).canonicalize().unwrap();
-        let mut config = serde_json::json!({
-            "port": 0,
-            "topology_path": "data/maps/2d-town/map.json",
-            "providers_path": "config/providers.json",
-            "credentials_path": "config/credentials.json",
-            "prop_catalog_path": data("data/props/core/definitions.json"),
-            "legacy_prop_catalog_path": data("data/props/compatibility/retired-core-20260925.json"),
-            "scene_assets_path": data("data/scene-assets"),
-        });
-        for (key, value) in extra.as_object().unwrap() {
-            config[key] = value.clone();
-        }
-        fs::write(app.join("config/application.json"), config.to_string()).unwrap();
-        // 应用带着推理程序，设定里才有内置模型；这里只要文件在，不会真的启动它
-        fs::create_dir_all(app.join("builtin-model")).unwrap();
-        let server = format!("llama-server{}", std::env::consts::EXE_SUFFIX);
-        fs::write(app.join("builtin-model").join(server), "").unwrap();
-        fs::write(web.join("index.html"), "<!doctype html>town").unwrap();
-        fs::write(web.join("assets/app.js"), "void 0").unwrap();
-        let ready = dir.join("ready.json");
-        let child = Command::new(env!("CARGO_BIN_EXE_town-manager"))
-            .arg("--root")
-            .arg(dir.join("home"))
-            .arg("--app")
-            .arg(&app)
-            .arg("--web")
-            .arg(&web)
-            .arg("--host-bin")
-            .arg(dir.join("no-host"))
-            .args(["--port", "0", "--session-secret", SECRET, "--ready-file"])
-            .arg(&ready)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let port = loop {
-            let ready: Option<serde_json::Value> = fs::read(&ready)
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok());
-            if let Some(port) = ready.and_then(|r| r["port"].as_u64()) {
-                break port as u16;
-            }
-            assert!(Instant::now() < deadline, "管理服务没有就绪");
-            std::thread::sleep(Duration::from_millis(50));
-        };
-        Manager { child, dir, port }
-    }
-
-    /// 发一个原始请求，返回状态码和整段响应（服务端每次都关连接）。
-    fn request(&self, head: &str, body: &str) -> (u16, String) {
-        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
-        let length = if body.is_empty() {
-            String::new()
-        } else {
-            format!("Content-Length: {}\r\n", body.len())
-        };
-        write!(stream, "{head}{length}\r\n{body}").unwrap();
-        let mut response = String::new();
-        stream.read_to_string(&mut response).unwrap();
-        let status = response[9..12].parse().unwrap();
-        (status, response)
-    }
-
-    fn get(&self, path: &str, extra: &str) -> (u16, String) {
-        self.request(
-            &format!(
-                "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n{extra}",
-                self.port
-            ),
-            "",
-        )
-    }
-}
 
 #[test]
 fn town_api_needs_session_and_static_files_stay_in_web_dir() {
