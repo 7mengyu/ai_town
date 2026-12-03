@@ -6,7 +6,7 @@ use crate::error::ApiError;
 use crate::http::{Request, Response};
 use crate::App;
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -65,6 +65,24 @@ fn require_manager(file: &MemberFile, actor: &User) -> Result<(), ApiError> {
     allowed
         .then_some(())
         .ok_or_else(|| ApiError::new(403, "需要房主或管理员权限"))
+}
+
+/// 把 actor 记为 file 的房主；不是成员时加进成员，满员时拒绝。
+fn set_owner_in(file: &mut MemberFile, user: &User) -> Result<(), ApiError> {
+    let is_member = file.members.iter().any(|m| m.user == user.id);
+    if !is_member && file.members.len() >= MAX_MEMBERS {
+        return Err(ApiError::bad(format!(
+            "该世界玩家已满（上限 {MAX_MEMBERS} 人）"
+        )));
+    }
+    file.owner = Some(user.id.clone());
+    if !is_member {
+        file.members.push(MemberEntry {
+            user: user.id.clone(),
+            joined_at: unix_now(),
+        });
+    }
+    Ok(())
 }
 
 impl Members {
@@ -247,6 +265,31 @@ impl Members {
         Ok(joined)
     }
 
+    /// 各世界的房主（编号 -> 房主；没指派过时为 None）。列表一次读完，不在路由里重复解析成员文件。
+    pub fn owners(&self) -> Result<HashMap<String, Option<String>>, ApiError> {
+        let _guard = self.lock_file();
+        let towns = self.root.join("towns");
+        let mut owners = HashMap::new();
+        for id in self.town_ids()? {
+            let dir = towns.join(&id);
+            if !dir.join("map.json").is_file() {
+                continue;
+            }
+            owners.insert(id, self.read_members(&dir)?.owner);
+        }
+        Ok(owners)
+    }
+
+    /// 世界管理权：管理员或该世界的房主。世界不存在时 404。
+    pub fn can_manage(&self, id: &str, actor: &User) -> Result<bool, ApiError> {
+        let dir = self.town_dir(id)?;
+        if actor.admin {
+            return Ok(true);
+        }
+        let _guard = self.lock_file();
+        Ok(self.read_members(&dir)?.owner.as_deref() == Some(actor.id.as_str()))
+    }
+
     /// 管理员，或者这个世界的成员，才进得去。世界不存在时 404。
     pub fn can_view(&self, id: &str, actor: &User) -> Result<bool, ApiError> {
         if actor.admin {
@@ -262,24 +305,43 @@ impl Members {
     }
 
     /// 删除用户后清掉他在所有世界里的成员关系和房主身份；世界本身不删。没变化的文件不重写。
+    /// 单个世界的成员文件读写成败不中断其他世界：成功的保留，最后把失败的世界一起报出来。
     pub fn forget_user(&self, user: &str) -> Result<(), ApiError> {
         let _guard = self.lock_file();
         let towns = self.root.join("towns");
+        let mut failed = Vec::new();
         for id in self.town_ids()? {
             let dir = towns.join(&id);
             if !dir.join("map.json").is_file() {
                 continue;
             }
-            let mut file = self.read_members(&dir)?;
-            let members = file.members.len();
-            file.members.retain(|m| m.user != user);
-            let owned = file.owner.as_deref() == Some(user);
-            if owned {
-                file.owner = None;
+            let cleaned = self.forget_in(&dir, user);
+            if let Err(e) = cleaned {
+                eprintln!("[town-manager] 清理世界 {id} 的成员失败：{}", e.message);
+                failed.push(format!("{id}: {}", e.message));
             }
-            if members != file.members.len() || owned {
-                self.write_members(&dir, &file)?;
-            }
+        }
+        if failed.is_empty() {
+            Ok(())
+        } else {
+            Err(ApiError::new(
+                500,
+                format!("部分世界的成员清理失败：{}", failed.join("；")),
+            ))
+        }
+    }
+
+    /// 清掉一个世界里某个用户的成员关系与房主身份
+    fn forget_in(&self, dir: &Path, user: &str) -> Result<(), ApiError> {
+        let mut file = self.read_members(dir)?;
+        let members = file.members.len();
+        file.members.retain(|m| m.user != user);
+        let owned = file.owner.as_deref() == Some(user);
+        if owned {
+            file.owner = None;
+        }
+        if members != file.members.len() || owned {
+            self.write_members(dir, &file)?;
         }
         Ok(())
     }
@@ -289,20 +351,30 @@ impl Members {
         let dir = self.town_dir(id)?;
         let _guard = self.lock_file();
         let mut file = self.read_members(&dir)?;
-        let is_member = file.members.iter().any(|m| m.user == user.id);
-        if !is_member && file.members.len() >= MAX_MEMBERS {
-            return Err(ApiError::bad(format!(
-                "该世界玩家已满（上限 {MAX_MEMBERS} 人）"
-            )));
+        set_owner_in(&mut file, user)?;
+        self.write_members(&dir, &file)
+    }
+
+    /// 保存世界后补上默认房主：还没有房主时把 actor 设为房主并加进成员；已有房主时不动。
+    pub fn ensure_owner(&self, id: &str, actor: &User) -> Result<(), ApiError> {
+        let dir = self.town_dir(id)?;
+        let _guard = self.lock_file();
+        let mut file = self.read_members(&dir)?;
+        if file.owner.is_some() {
+            return Ok(());
         }
-        file.owner = Some(user.id.clone());
-        if !is_member {
-            file.members.push(MemberEntry {
-                user: user.id.clone(),
-                joined_at: unix_now(),
-            });
+        set_owner_in(&mut file, actor)?;
+        self.write_members(&dir, &file)
+    }
+
+    /// 撤销房主：清空房主，成员关系保留；世界仍由管理员介入管理。
+    pub fn clear_owner(&self, id: &str) -> Result<(), ApiError> {
+        let dir = self.town_dir(id)?;
+        let _guard = self.lock_file();
+        let mut file = self.read_members(&dir)?;
+        if file.owner.take().is_some() {
+            self.write_members(&dir, &file)?;
         }
-        self.write_members(&dir, &file)?;
         Ok(())
     }
 }

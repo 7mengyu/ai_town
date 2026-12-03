@@ -569,11 +569,14 @@ pub fn admin_api(app: &App, req: &Request, rest: &str) -> Result<Response, ApiEr
                     return Err(not_found());
                 };
                 return match action {
+                    // 指派房主；user_id 为 null 或空字符串时撤销房主、保留成员关系
                     "owner" => {
-                        let user_id = body["user_id"]
-                            .as_str()
-                            .ok_or_else(|| ApiError::bad("缺少用户编号"))?;
-                        crate::members::assign_owner(app, id, user_id)?;
+                        match body["user_id"].as_str() {
+                            Some("") => app.members.clear_owner(id)?,
+                            Some(user_id) => crate::members::assign_owner(app, id, user_id)?,
+                            None if body["user_id"].is_null() => app.members.clear_owner(id)?,
+                            None => return Err(ApiError::bad("缺少用户编号")),
+                        }
                         ok()
                     }
                     _ => Err(not_found()),

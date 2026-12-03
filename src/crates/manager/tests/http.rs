@@ -327,6 +327,163 @@ fn only_admins_can_create_towns() {
         .is_some_and(|id| id.starts_with("town-")));
 }
 
+/// 带用户 Cookie、应用会话和应用请求头的任意请求，返回状态码与响应体
+fn call_path(
+    manager: &Manager,
+    method: &str,
+    path: &str,
+    body: &serde_json::Value,
+    user: &str,
+) -> (u16, serde_json::Value) {
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+         Cookie: town_session={SECRET}; town_user={user}\r\n\
+         X-Town-Client: 1\r\nContent-Type: application/json\r\n"
+    );
+    let (status, response) = manager.request(&head, &body.to_string());
+    (status, body_of(&response))
+}
+
+fn me(manager: &Manager, user: &str) -> serde_json::Value {
+    let (status, response) = manager.get("/api/auth/me", &format!("Cookie: town_user={user}\r\n"));
+    assert_eq!(status, 200, "{response}");
+    body_of(&response)
+}
+
+#[test]
+fn saved_worlds_get_the_admin_as_default_owner() {
+    let manager = admin_manager("creation-owner");
+    let admin = admin_login(&manager);
+    let admin_id = me(&manager, &admin)["id"].as_str().unwrap().to_owned();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let map: serde_json::Value =
+        serde_json::from_slice(&fs::read(repo.join("data/maps/2d-town/map.json")).unwrap())
+            .unwrap();
+    let (status, draft) = post_user(
+        &manager,
+        "/drafts",
+        &serde_json::json!({ "document": map }),
+        &admin,
+    );
+    assert_eq!(status, 200, "{draft}");
+    let save = || {
+        post_user(
+            &manager,
+            "/save",
+            &serde_json::json!({
+                "draft_id": draft["id"],
+                "request_id": "save-owner",
+                "expected_version": draft["version"],
+                "name": "管理员的小镇",
+            }),
+            &admin,
+        )
+    };
+    let (status, town) = save();
+    assert_eq!(status, 200, "{town}");
+    let id = town["id"].as_str().unwrap().to_owned();
+
+    // 列表里房主是保存的管理员，本人能管理
+    let cookie = format!("Cookie: town_session={SECRET}; town_user={admin}\r\n");
+    let (status, response) = manager.get("/api/towns", &cookie);
+    assert_eq!(status, 200);
+    let list = body_of(&response);
+    let entry = list["towns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == id.as_str())
+        .unwrap();
+    assert_eq!(entry["owner"], admin_id.as_str(), "{list}");
+    assert_eq!(entry["canManage"], true, "{list}");
+
+    // 保存成功同时生成了邀请码
+    let (status, response) = manager.get(&format!("/api/towns/{id}/invite"), &cookie);
+    assert_eq!(status, 200, "{response}");
+    let code = body_of(&response)["code"].as_str().unwrap().to_owned();
+    assert!(!code.is_empty(), "{response}");
+
+    // 普通玩家加入后看到世界的房主是管理员，但自己不能管理
+    let player = register_player(
+        &manager,
+        &new_code(&manager, &admin),
+        "xiaomei",
+        "player-pass-1",
+    );
+    let player_id = me(&manager, &player)["id"].as_str().unwrap().to_owned();
+    let (status, body) = call_path(
+        &manager,
+        "POST",
+        "/api/worlds/join",
+        &serde_json::json!({ "code": code }),
+        &player,
+    );
+    assert_eq!(status, 200, "{body}");
+    let player_cookie = format!("Cookie: town_session={SECRET}; town_user={player}\r\n");
+    let (status, response) = manager.get("/api/towns", &player_cookie);
+    assert_eq!(status, 200);
+    let list = body_of(&response);
+    let entry = list["towns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == id.as_str())
+        .unwrap();
+    assert_eq!(entry["owner"], admin_id.as_str(), "{list}");
+    assert_eq!(entry["canManage"], false, "{list}");
+
+    // 指派别人当房主后，重复保存不会把房主改回管理员
+    let (status, body) = call_path(
+        &manager,
+        "POST",
+        &format!("/api/admin/towns/{id}/owner"),
+        &serde_json::json!({ "user_id": player_id }),
+        &admin,
+    );
+    assert_eq!(status, 200, "{body}");
+    let (status, town) = save();
+    assert_eq!(status, 200, "{town}");
+    let (status, response) = manager.get(&format!("/api/towns/{id}/members"), &cookie);
+    assert_eq!(status, 200, "{response}");
+    assert_eq!(body_of(&response)["owner"], player_id.as_str());
+}
+
+#[test]
+fn model_settings_are_admin_only() {
+    let manager = admin_manager("model-settings-perm");
+    let admin = admin_login(&manager);
+    let player = register_player(
+        &manager,
+        &new_code(&manager, &admin),
+        "xiaomei",
+        "player-pass-1",
+    );
+    for (method, path) in [
+        ("GET", "/api/towns/models"),
+        ("POST", "/api/towns/models"),
+        ("GET", "/api/towns/models/test"),
+        ("POST", "/api/towns/models/test"),
+        ("GET", "/api/towns/builtin-model"),
+        ("POST", "/api/towns/builtin-model"),
+    ] {
+        let (status, body) = call_path(&manager, method, path, &serde_json::json!({}), &player);
+        assert_eq!(status, 403, "{method} {path}: {body}");
+        assert_eq!(body["error"], "需要管理员权限", "{method} {path}: {body}");
+    }
+
+    // 管理员能到实际处理这一步（模型文件可能缺失，断言不是权限拒绝）
+    for (method, path) in [
+        ("GET", "/api/towns/models"),
+        ("POST", "/api/towns/models"),
+        ("POST", "/api/towns/models/test"),
+        ("GET", "/api/towns/builtin-model"),
+        ("POST", "/api/towns/builtin-model"),
+    ] {
+        let (status, body) = call_path(&manager, method, path, &serde_json::json!({}), &admin);
+        assert_ne!(status, 403, "{method} {path}: {body}");
+    }
+}
+
 /// 假的发布处：清单和模型文件，文件支持 Range。cut 打开时下一次整个模型文件的请求只给一半就断开，像网断了。
 struct Source {
     port: u16,
@@ -434,9 +591,10 @@ fn version(date: &str, format: u32, bytes: &[u8]) -> serde_json::Value {
 /// 等到内置模型的状态满足条件，返回那一刻的状态
 fn builtin_until(
     manager: &Manager,
+    user: &str,
     done: impl Fn(&serde_json::Value) -> bool,
 ) -> serde_json::Value {
-    let cookie = format!("Cookie: town_session={SECRET}\r\n");
+    let cookie = format!("Cookie: town_session={SECRET}; town_user={user}\r\n");
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let (_, response) = manager.get("/api/towns/builtin-model", &cookie);
@@ -473,16 +631,19 @@ fn builtin_model_resumes_after_network_break_and_never_installs_a_bad_file() {
     );
     source.put("/2026-10-08/model.gguf", first.clone());
     source.cut.store(true, Ordering::SeqCst);
-    let manager = Manager::start_with(
+    let manager = Manager::start_env(
         "builtin-model",
         serde_json::json!({ "builtin_model_source": format!("http://127.0.0.1:{}", source.port) }),
+        &ADMIN_ENV,
     );
+    let admin = admin_login(&manager);
     let model = manager.dir.join("home/builtin-model/model.gguf");
 
-    let (status, checked) = post(
+    let (status, checked) = post_user(
         &manager,
         "/builtin-model",
         &serde_json::json!({ "action": "check" }),
+        &admin,
     );
     assert_eq!(status, 200, "{checked}");
     assert!(checked["supported"].as_bool().unwrap() && checked["installed"].is_null());
@@ -490,13 +651,14 @@ fn builtin_model_resumes_after_network_break_and_never_installs_a_bad_file() {
     assert_eq!(checked["needs_app"]["date"], "2026-11-02");
 
     // 第一次只下到一半就断了：隔一会儿带着 Range 接着下，下完核对过才换上
-    let (status, started) = post(
+    let (status, started) = post_user(
         &manager,
         "/builtin-model",
         &serde_json::json!({ "action": "download" }),
+        &admin,
     );
     assert_eq!(status, 200, "{started}");
-    let done = builtin_until(&manager, |s| s["installed"]["date"] == "2026-10-08");
+    let done = builtin_until(&manager, &admin, |s| s["installed"]["date"] == "2026-10-08");
     assert!(
         done["download"].is_null() && !done["update"].as_bool().unwrap(),
         "{done}"
@@ -513,18 +675,20 @@ fn builtin_model_resumes_after_network_break_and_never_installs_a_bad_file() {
     ]});
     source.put("/manifest.json", serde_json::to_vec(&manifest).unwrap());
     source.put("/2026-10-20/model.gguf", first.clone());
-    let (_, checked) = post(
+    let (_, checked) = post_user(
         &manager,
         "/builtin-model",
         &serde_json::json!({ "action": "check" }),
+        &admin,
     );
     assert!(checked["update"].as_bool().unwrap(), "{checked}");
-    post(
+    post_user(
         &manager,
         "/builtin-model",
         &serde_json::json!({ "action": "download" }),
+        &admin,
     );
-    let failed = builtin_until(&manager, |s| s["download"]["state"] == "error-file");
+    let failed = builtin_until(&manager, &admin, |s| s["download"]["state"] == "error-file");
     assert_eq!(failed["installed"]["date"], "2026-10-08", "{failed}");
     assert_eq!(fs::read(&model).unwrap(), first);
     assert!(!manager

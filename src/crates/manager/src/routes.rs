@@ -108,8 +108,30 @@ pub(crate) fn body(req: &Request) -> Result<Value, ApiError> {
     serde_json::from_slice(&req.body).map_err(|_| ApiError::bad("请求内容不是有效的 JSON"))
 }
 
+/// 服务器级接口（模型设置）：要求已登录且是管理员
+fn require_admin(app: &App, req: &Request) -> Result<(), ApiError> {
+    let user = app.auth.current(req)?;
+    if !user.admin {
+        return Err(ApiError::new(403, "需要管理员权限"));
+    }
+    Ok(())
+}
+
+/// 世界级管理接口（关闭、删除、重置）：要求管理员或该世界的房主
+fn require_manager(app: &App, req: &Request, id: &str) -> Result<(), ApiError> {
+    let user = app.auth.current(req)?;
+    if !app.members.can_manage(id, &user)? {
+        return Err(ApiError::new(403, "需要房主或管理员权限"));
+    }
+    Ok(())
+}
+
 fn api(app: &App, req: &Request, rest: &str, get: bool) -> Result<Response, ApiError> {
     let ok = |value: Value| Ok(Response::json(200, &value));
+    // 服务器统一一套模型密钥（spec 4.9）：模型设置与内置模型的任何请求都只允许管理员
+    if matches!(rest, "/models" | "/models/test" | "/builtin-model") {
+        require_admin(app, req)?;
+    }
     match (get, rest) {
         (true, "/health") => {
             return ok(json!({
@@ -125,6 +147,7 @@ fn api(app: &App, req: &Request, rest: &str, get: bool) -> Result<Response, ApiE
             let joined = (!user.admin)
                 .then(|| app.members.joined(&user.id))
                 .transpose()?;
+            let owners = app.members.owners()?;
             let towns: Vec<Value> = app
                 .storage
                 .list()?
@@ -135,10 +158,12 @@ fn api(app: &App, req: &Request, rest: &str, get: bool) -> Result<Response, ApiE
                     })
                 })
                 .map(|mut town| {
-                    let running = town["id"]
-                        .as_str()
-                        .is_some_and(|id| app.hosts.is_running(id));
-                    town["running"] = Value::from(running);
+                    let id = town["id"].as_str().unwrap_or_default().to_owned();
+                    let owner = owners.get(&id).cloned().flatten();
+                    let can_manage = user.admin || owner.as_deref() == Some(user.id.as_str());
+                    town["owner"] = owner.map_or(Value::Null, Value::from);
+                    town["canManage"] = Value::from(can_manage);
+                    town["running"] = Value::from(app.hosts.is_running(&id));
                     town
                 })
                 .collect();
@@ -171,7 +196,18 @@ fn api(app: &App, req: &Request, rest: &str, get: bool) -> Result<Response, ApiE
             if !user.admin {
                 return Err(ApiError::new(403, "需要管理员权限"));
             }
-            return ok(app.drafts.save(&app.storage, &body(req)?)?);
+            let saved = app.drafts.save(&app.storage, &body(req)?)?;
+            // 新世界保存后默认房主是保存它的管理员；已有房主的世界重复保存不改房主
+            if let Some(id) = saved["id"].as_str() {
+                if let Err(e) = app.members.ensure_owner(id, &user) {
+                    eprintln!("[town-manager] 设置世界 {id} 的默认房主失败：{}", e.message);
+                }
+                // 房主自动成为成员后生成长邀请码；失败不回滚已经保存的世界
+                if let Err(e) = app.members.invite_code(id, &user) {
+                    eprintln!("[town-manager] 生成世界 {id} 的邀请码失败：{}", e.message);
+                }
+            }
+            return ok(saved);
         }
         (false, "/preview") => {
             return Err(ApiError::bad("请更新应用：建镇预览在页面里生成"));
@@ -246,6 +282,7 @@ fn api(app: &App, req: &Request, rest: &str, get: bool) -> Result<Response, ApiE
         }
         (false, "close") => {
             let lease = body(req)?["lease"].as_str().map(str::to_owned);
+            require_manager(app, req, id)?;
             let _serial = app.town_lock(id);
             // 带着打开凭证来关：之后又有页面打开过这个小镇（比如刷新），旧页面晚到的关闭不算数
             let superseded =
@@ -257,6 +294,7 @@ fn api(app: &App, req: &Request, rest: &str, get: bool) -> Result<Response, ApiE
         }
         (false, "delete") => {
             body(req)?;
+            require_manager(app, req, id)?;
             let _serial = app.town_lock(id);
             if !app.storage.can_delete(id) {
                 return Err(ApiError::new(403, "内置地图不能删除"));
@@ -267,6 +305,7 @@ fn api(app: &App, req: &Request, rest: &str, get: bool) -> Result<Response, ApiE
         }
         (false, "reset") => {
             body(req)?;
+            require_manager(app, req, id)?;
             let _serial = app.town_lock(id);
             if !id.starts_with("prefab-") {
                 return Err(ApiError::new(403, "只有预制小镇能重新开始"));

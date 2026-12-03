@@ -297,6 +297,80 @@ fn invite_codes_admit_players_and_owner_gets_access() {
 }
 
 #[test]
+fn admin_can_revoke_owner_but_keeps_members() {
+    let manager = admin_manager("members-revoke");
+    let (admin, _) = admin_login(&manager);
+    let (player, player_id) = register_player(
+        &manager,
+        &new_code(&manager, &admin),
+        "xiaomei",
+        "player-pass-1",
+    );
+    let (status, body) = invite(&manager, &admin);
+    assert_eq!(status, 200, "{body}");
+    let code = body["code"].as_str().unwrap().to_owned();
+    let (status, body) = join(&manager, &player, &code);
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = call(
+        &manager,
+        "POST",
+        &format!("/api/admin/towns/{TOWN}/owner"),
+        &json!({ "user_id": player_id }),
+        Some(&admin),
+    );
+    assert_eq!(status, 200, "{body}");
+    let (_, body) = members(&manager, &admin);
+    assert_eq!(body["owner"], player_id.as_str());
+
+    // null 撤销房主：成员关系保留
+    let (status, body) = call(
+        &manager,
+        "POST",
+        &format!("/api/admin/towns/{TOWN}/owner"),
+        &json!({ "user_id": null }),
+        Some(&admin),
+    );
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = members(&manager, &admin);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["owner"], Value::Null);
+    assert!(body["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["user"] == player_id.as_str()));
+
+    // 重新指派恢复房主
+    let (status, body) = call(
+        &manager,
+        "POST",
+        &format!("/api/admin/towns/{TOWN}/owner"),
+        &json!({ "user_id": player_id }),
+        Some(&admin),
+    );
+    assert_eq!(status, 200, "{body}");
+    let (_, body) = members(&manager, &admin);
+    assert_eq!(body["owner"], player_id.as_str());
+
+    // 空字符串同样撤销
+    let (status, body) = call(
+        &manager,
+        "POST",
+        &format!("/api/admin/towns/{TOWN}/owner"),
+        &json!({ "user_id": "" }),
+        Some(&admin),
+    );
+    assert_eq!(status, 200, "{body}");
+    let (_, body) = members(&manager, &admin);
+    assert_eq!(body["owner"], Value::Null);
+    assert!(body["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["user"] == player_id.as_str()));
+}
+
+#[test]
 fn membership_and_invite_survive_restart() {
     let dir = std::env::temp_dir().join(format!(
         "town-manager-members-restart-{}",

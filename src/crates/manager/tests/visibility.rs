@@ -129,6 +129,248 @@ fn list_ids(manager: &Manager, user: &str) -> Vec<String> {
         .collect()
 }
 
+/// 某世界的邀请码（管理员或房主才能看）
+fn invite_code(manager: &Manager, user: &str, id: &str) -> String {
+    let (status, body) = call(
+        manager,
+        "GET",
+        &format!("/api/towns/{id}/invite"),
+        &json!({}),
+        Some(user),
+    );
+    assert_eq!(status, 200, "{body}");
+    body["code"].as_str().unwrap().to_owned()
+}
+
+/// 凭邀请码加入世界
+fn join(manager: &Manager, user: &str, code: &str) -> (u16, Value) {
+    call(
+        manager,
+        "POST",
+        "/api/worlds/join",
+        &json!({ "code": code }),
+        Some(user),
+    )
+}
+
+/// 把随应用发的内置地图复制成另一个世界：模拟玩家建的可删世界，不经过建镇接口
+fn copy_world(manager: &Manager, source: &str, id: &str) {
+    let towns = manager.dir.join("home").join("towns");
+    fs::create_dir_all(towns.join(id)).unwrap();
+    fs::copy(
+        towns.join(source).join("map.json"),
+        towns.join(id).join("map.json"),
+    )
+    .unwrap();
+}
+
+fn town_entry<'a>(body: &'a Value, id: &str) -> &'a Value {
+    body["towns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|town| town["id"] == id)
+        .unwrap_or_else(|| panic!("列表里没有 {id}：{body}"))
+}
+
+#[test]
+fn world_management_requires_owner_or_admin() {
+    let manager = admin_manager("visibility-manage");
+    let (admin, _) = admin_login(&manager);
+    let (player, _) = register_player(
+        &manager,
+        &new_code(&manager, &admin),
+        "xiaomei",
+        "player-pass-1",
+    );
+    let (member, member_id) = register_player(
+        &manager,
+        &new_code(&manager, &admin),
+        "xiaolan",
+        "player-pass-2",
+    );
+    // 普通成员加入一个世界，但还不是房主
+    let code = invite_code(&manager, &admin, TOWN);
+    let (status, body) = join(&manager, &member, &code);
+    assert_eq!(status, 200, "{body}");
+
+    // 非成员与普通成员都不能关闭、删除、重置
+    for user in [&player, &member] {
+        for action in ["close", "delete", "reset"] {
+            let (status, body) = call(
+                &manager,
+                "POST",
+                &format!("/api/towns/{TOWN}/{action}"),
+                &json!({}),
+                Some(user),
+            );
+            assert_eq!(status, 403, "{action} 应拒绝：{body}");
+            assert_eq!(body["error"], "需要房主或管理员权限");
+        }
+    }
+
+    // 管理员可以关闭、删除、重置任意世界
+    let (status, body) = call(
+        &manager,
+        "POST",
+        &format!("/api/towns/{TOWN}/close"),
+        &json!({}),
+        Some(&admin),
+    );
+    assert_eq!(status, 200, "{body}");
+    copy_world(&manager, OTHER, "test-admin-delete");
+    let (status, body) = call(
+        &manager,
+        "POST",
+        "/api/towns/test-admin-delete/delete",
+        &json!({}),
+        Some(&admin),
+    );
+    assert_eq!(status, 200, "{body}");
+    copy_world(&manager, OTHER, "prefab-admin-reset");
+    let (status, body) = call(
+        &manager,
+        "POST",
+        "/api/towns/prefab-admin-reset/reset",
+        &json!({}),
+        Some(&admin),
+    );
+    assert_eq!(status, 200, "{body}");
+
+    // 房主可以关闭和删除自己的世界；内置地图仍然不能删
+    copy_world(&manager, OTHER, "test-owned");
+    let (status, body) = call(
+        &manager,
+        "POST",
+        "/api/admin/towns/test-owned/owner",
+        &json!({ "user_id": member_id }),
+        Some(&admin),
+    );
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = call(
+        &manager,
+        "POST",
+        "/api/towns/test-owned/close",
+        &json!({}),
+        Some(&member),
+    );
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = call(
+        &manager,
+        "POST",
+        "/api/towns/test-owned/delete",
+        &json!({}),
+        Some(&member),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(!manager.dir.join("home/towns/test-owned").exists());
+    let (status, body) = call(
+        &manager,
+        "POST",
+        &format!("/api/towns/{TOWN}/delete"),
+        &json!({}),
+        Some(&admin),
+    );
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["error"], "内置地图不能删除");
+}
+
+#[test]
+fn list_reports_owner_and_can_manage() {
+    let manager = admin_manager("visibility-fields");
+    let (admin, _) = admin_login(&manager);
+    let (player, player_id) = register_player(
+        &manager,
+        &new_code(&manager, &admin),
+        "xiaomei",
+        "player-pass-1",
+    );
+    let code = invite_code(&manager, &admin, TOWN);
+    let (status, body) = join(&manager, &player, &code);
+    assert_eq!(status, 200, "{body}");
+
+    // 没有房主时：管理员能管，成员不能管
+    let (status, body) = call(&manager, "GET", "/api/towns", &json!({}), Some(&admin));
+    assert_eq!(status, 200, "{body}");
+    let town = town_entry(&body, TOWN);
+    assert_eq!(town["owner"], Value::Null, "{body}");
+    assert_eq!(town["canManage"], true, "{body}");
+    let (status, body) = call(&manager, "GET", "/api/towns", &json!({}), Some(&player));
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(list_ids(&manager, &player), vec![TOWN.to_owned()]);
+    let town = town_entry(&body, TOWN);
+    assert_eq!(town["owner"], Value::Null);
+    assert_eq!(town["canManage"], false);
+
+    // 指派房主后：本人能管，管理员也能管；未加入的世界不出现在普通玩家列表里
+    let (status, body) = call(
+        &manager,
+        "POST",
+        &format!("/api/admin/towns/{TOWN}/owner"),
+        &json!({ "user_id": player_id }),
+        Some(&admin),
+    );
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = call(&manager, "GET", "/api/towns", &json!({}), Some(&player));
+    assert_eq!(status, 200, "{body}");
+    let town = town_entry(&body, TOWN);
+    assert_eq!(town["owner"], player_id.as_str());
+    assert_eq!(town["canManage"], true);
+    let (status, body) = call(&manager, "GET", "/api/towns", &json!({}), Some(&admin));
+    assert_eq!(status, 200, "{body}");
+    let town = town_entry(&body, TOWN);
+    assert_eq!(town["owner"], player_id.as_str());
+    assert_eq!(town["canManage"], true);
+    let other = town_entry(&body, OTHER);
+    assert_eq!(other["owner"], Value::Null);
+    assert_eq!(other["canManage"], true);
+}
+
+#[test]
+fn deleting_user_keeps_cleaning_other_worlds_when_one_file_is_broken() {
+    let manager = admin_manager("visibility-broken-members");
+    let (admin, _) = admin_login(&manager);
+    let (player, player_id) = register_player(
+        &manager,
+        &new_code(&manager, &admin),
+        "xiaomei",
+        "player-pass-1",
+    );
+    let code = invite_code(&manager, &admin, TOWN);
+    let (status, body) = join(&manager, &player, &code);
+    assert_eq!(status, 200, "{body}");
+
+    // 排在前面（编号更小）的世界成员文件坏掉：不能挡住后面世界的清理
+    copy_world(&manager, OTHER, "aaa-bad-members");
+    let bad = manager.dir.join("home/towns/aaa-bad-members/members.json");
+    fs::write(&bad, b"{ not json").unwrap();
+
+    let (status, body) = call(
+        &manager,
+        "DELETE",
+        &format!("/api/admin/users/{player_id}"),
+        &json!({}),
+        Some(&admin),
+    );
+    assert_ne!(status, 200, "清理失败应报告错误：{body}");
+    let joined: Value = serde_json::from_str(
+        &fs::read_to_string(
+            manager
+                .dir
+                .join("home/towns")
+                .join(TOWN)
+                .join("members.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(joined["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|m| m["user"] != player_id.as_str()));
+}
+
 #[test]
 fn list_shows_only_joined_worlds_and_open_requires_membership() {
     let manager = admin_manager("visibility-list");
