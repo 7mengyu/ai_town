@@ -503,6 +503,7 @@ dependencies = [
  "argon2",
  "host",
  "libc",
+ "protocol",
  "rand",
  "serde",
  "serde_json",

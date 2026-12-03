@@ -545,9 +545,19 @@ pub fn api(app: &App, req: &Request, rest: &str) -> Result<Response, ApiError> {
 
 /// /api/admin 的路由：用户管理与注册码。要求已登录且是管理员
 pub fn admin_api(app: &App, req: &Request, rest: &str) -> Result<Response, ApiError> {
-    let actor = app.auth.current(req)?;
+    // 管理接口不区分未登录与非管理员，一律 403，不向外说明登录状态
+    let actor = app.auth.current(req).map_err(|e| {
+        if e.status == 401 {
+            ApiError::new(403, "需要管理员权限")
+        } else {
+            e
+        }
+    })?;
     if !actor.admin {
         return Err(ApiError::new(403, "需要管理员权限"));
+    }
+    if rest == "/library" || rest.starts_with("/library/") {
+        return crate::library::admin_api(app, req, rest);
     }
     let ok = || Ok(Response::json(200, &json!({ "ok": true })));
     match (req.method.as_str(), rest) {
