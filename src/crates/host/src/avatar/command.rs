@@ -137,7 +137,7 @@ impl Runtime {
             },
         );
         if ok && !quiet {
-            network::broadcast(clients, &self.roster());
+            network::broadcast_roster(clients, &self.avatar_control, &self.roster());
         }
     }
 

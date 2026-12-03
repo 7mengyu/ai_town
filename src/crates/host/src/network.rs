@@ -1,7 +1,8 @@
 //! WebSocket 会话与广播。只传输消息，不读取或修改运行配置。
+use crate::avatar::Controls;
 use host::{recording::Tape, HostError};
 use kernel::World;
-use protocol::{ClientMsg, EventInfo, ServerMsg};
+use protocol::{ClientMsg, EventInfo, RosterLocale, ServerMsg};
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -355,4 +356,65 @@ pub(crate) fn broadcast(clients: &Clients, msg: &ServerMsg) {
         .unwrap()
         .retain(|id, peer| peer.deliver(*id, json.clone()));
     clients.tape.record(msg, &json);
+}
+
+/// 广播名册，按连接裁剪 thought：旁观连接（未控制角色）去掉所有人的 thought；
+/// 控制者只看得到自己控制的那位成员的 thought。录像保留完整名册（未裁剪）。
+pub(crate) fn broadcast_roster(clients: &Clients, controls: &Controls, roster: &ServerMsg) {
+    let full_json = encode(roster);
+    // 录像记录完整名册，所有人都保留 thought
+    clients.tape.record(roster, &full_json);
+    // 每条连接收到裁剪后的名册
+    clients.peers.lock().unwrap().retain(|id, peer| {
+        let actor = controls.actor_of(*id);
+        let filtered = filter_roster(roster, actor);
+        peer.deliver(*id, encode(&filtered))
+    });
+}
+
+/// 裁剪名册的 thought 字段：allowed_actor 为 None 时去掉所有人的 thought；
+/// 为 Some(actor) 时只保留该 actor 的 thought，其他成员的去掉。
+fn filter_roster(roster: &ServerMsg, allowed_actor: Option<&str>) -> ServerMsg {
+    let ServerMsg::Roster {
+        environment,
+        game_mode,
+        sim_minutes,
+        clock,
+        speed,
+        pace,
+        period,
+        holds,
+        locales,
+    } = roster
+    else {
+        return roster.clone();
+    };
+    let locales: Vec<RosterLocale> = locales
+        .iter()
+        .map(|locale| RosterLocale {
+            locale: locale.locale.clone(),
+            members: locale
+                .members
+                .iter()
+                .map(|member| {
+                    let mut m = member.clone();
+                    if !allowed_actor.is_some_and(|actor| actor == member.id) {
+                        m.thought = None;
+                    }
+                    m
+                })
+                .collect(),
+        })
+        .collect();
+    ServerMsg::Roster {
+        environment: environment.clone(),
+        game_mode: game_mode.clone(),
+        sim_minutes: *sim_minutes,
+        clock: clock.clone(),
+        speed: *speed,
+        pace: *pace,
+        period: period.clone(),
+        holds: holds.clone(),
+        locales,
+    }
 }

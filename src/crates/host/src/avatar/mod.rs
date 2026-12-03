@@ -100,6 +100,11 @@ impl Controls {
     pub(super) fn get(&self, connection: u64) -> Option<&Control> {
         self.map.get(&connection)
     }
+    /// 这个连接当前控制的角色编号（居民编号或化身）；未控制时返回 None。
+    /// 用于按连接裁剪名册 thought 的可见性。
+    pub(crate) fn actor_of(&self, connection: u64) -> Option<&str> {
+        self.map.get(&connection).map(|c| c.actor.as_str())
+    }
     pub(super) fn get_mut(&mut self, connection: u64) -> Option<&mut Control> {
         self.map.get_mut(&connection)
     }

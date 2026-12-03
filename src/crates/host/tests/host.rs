@@ -16,6 +16,7 @@ mod possession;
 mod recording;
 mod resident_files;
 mod resident_host;
+mod visibility;
 mod world_settings;
 
 mod weather;

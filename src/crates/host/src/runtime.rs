@@ -3,7 +3,7 @@
 //! 命令和事务当场存盘；世界自己往前走的进度（含模型回复）到点才存，写盘在后台线程。
 use crate::{
     join::JoinRequest,
-    network::{broadcast, broadcast_event, send_to, Clients},
+    network::{broadcast, broadcast_event, broadcast_roster, send_to, Clients},
     resident_driver::ResidentDriver,
     settings::Settings,
     startup::WorldSetup,
@@ -711,7 +711,7 @@ impl Runtime {
         if inventory_before != self.world.inventory().revision() {
             broadcast(clients, &self.props_message());
         }
-        broadcast(clients, &self.roster());
+        broadcast_roster(clients, &self.avatar_control, &self.roster());
         self.publish_details(clients);
         self.avatar_publish(clients);
         self.report_tape(clients);
