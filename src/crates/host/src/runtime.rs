@@ -1,6 +1,9 @@
 //! 应用的命令分派与单拍顺序。保持命令 → 推进 → 模型结果 → roster → 角色卡细节的时序。
 //! 客户端命令不能让进程退出：存盘失败只回错误回执并写日志，内存状态保留，下次检查点重试。
 //! 命令和事务当场存盘；世界自己往前走的进度（含模型回复）到点才存，写盘在后台线程。
+#[cfg(test)]
+mod tests;
+
 use crate::{
     join::JoinRequest,
     network::{broadcast, broadcast_event, broadcast_roster, send_to, Clients},
@@ -47,8 +50,8 @@ pub(crate) struct Runtime {
     pub watchers: crate::resident_detail::Watchers,
     /// 连接编号 -> 玩家身份（由 player token 握手时绑定）
     pub(crate) connection_players: BTreeMap<u64, PlayerIdentity>,
-    /// 上次广播的在线玩家，名单变化时才推送。
-    pub(crate) published_players: Vec<PlayerView>,
+    /// 上次广播的在线玩家。查询回了不同名单时设成 None，拍末再广播最终名单。
+    pub(crate) published_players: Option<Vec<PlayerView>>,
     /// 多人联机：host 配了玩家 token 密钥；玩家连接不能直接改角色库或新建居民
     pub multiplayer: bool,
 }
@@ -358,9 +361,13 @@ impl Runtime {
                 Outcome::reply(error_msg("化身命令走专门的入口".into()))
             }
             GetWorldSettings => Outcome::reply(self.world_settings_msg()),
-            GetPlayers => Outcome::reply(ServerMsg::Players {
-                players: self.players_view(),
-            }),
+            GetPlayers => {
+                let players = self.players_view();
+                if self.published_players.as_ref() != Some(&players) {
+                    self.published_players = None;
+                }
+                Outcome::reply(ServerMsg::Players { players })
+            }
             BeginPrefabSetup {
                 request_id,
                 setup_id,
@@ -723,8 +730,8 @@ impl Runtime {
         self.avatar_publish(clients);
         if self.multiplayer {
             let players = self.players_view();
-            if players != self.published_players {
-                self.published_players.clone_from(&players);
+            if self.published_players.as_ref() != Some(&players) {
+                self.published_players = Some(players.clone());
                 broadcast(clients, &ServerMsg::Players { players });
             }
         }
