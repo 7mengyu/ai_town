@@ -1,0 +1,26 @@
+Diff in \\?\E:\my_project\my_town\src\crates\host\src\network.rs:365:
+     // 褰曞儚璁板綍瀹屾暣鍚嶅唽锛屾墍鏈変汉閮戒繚鐣?thought
+     clients.tape.record(roster, &full_json);
+     // 姣忔潯杩炴帴鏀跺埌瑁佸壀鍚庣殑鍚嶅唽
+[31m-    clients
+[0m[31m-        .peers
+[0m[31m-        .lock()
+[0m[31m-        .unwrap()
+[0m[31m-        .retain(|id, peer| {
+[0m[31m-            let actor = controls.actor_of(*id);
+[0m[31m-            let filtered = filter_roster(roster, actor);
+[0m[31m-            peer.deliver(*id, encode(&filtered))
+[0m[31m-        });
+[0m[32m+    clients.peers.lock().unwrap().retain(|id, peer| {
+[0m[32m+        let actor = controls.actor_of(*id);
+[0m[32m+        let filtered = filter_roster(roster, actor);
+[0m[32m+        peer.deliver(*id, encode(&filtered))
+[0m[32m+    });
+[0m }
+ 
+ /// 瑁佸壀鍚嶅唽鐨?thought 瀛楁锛歛llowed_actor 涓?None 鏃跺幓鎺夋墍鏈変汉鐨?thought锛?Diff in \\?\E:\my_project\my_town\src\crates\host\tests\visibility.rs:230:
+     }
+     lines
+ }
+[32m+
+[0m

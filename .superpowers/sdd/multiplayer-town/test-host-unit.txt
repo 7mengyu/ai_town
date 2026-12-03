@@ -1,0 +1,29 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.48s
+     Running unittests src\lib.rs (target\debug\deps\host-b25cf45c25ed8b9e.exe)
+
+running 10 tests
+test player_token::tests::player_id_with_dot_is_rejected_on_sign ... ok
+test player_token::tests::malformed_token_is_rejected ... ok
+test player_token::tests::wrong_key_is_rejected ... ok
+test player_token::tests::expired_token_is_rejected ... ok
+test player_token::tests::sign_and_verify_roundtrip ... ok
+test player_token::tests::tampered_signature_is_rejected ... ok
+test config::tests::plaintext_key_rejected_in_providers_file ... ok
+test props::tests::retired_props_only_load_for_maps_that_reference_them ... ok
+test agent_trace::tests::full_files_roll_over_and_only_the_newest_stay ... ok
+test maps::placement::tests::a_free_cell_on_the_grid_is_exactly_where_a_placement_near_it_lands ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src\main.rs (target\debug\deps\host-f40eaa1d3fd3e80a.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\town-map.rs (target\debug\deps\town_map-bf3d1226ecc00b2c.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

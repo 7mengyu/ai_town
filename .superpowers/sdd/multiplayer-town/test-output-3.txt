@@ -1,0 +1,30 @@
+   Compiling host v0.1.0 (E:\my_project\my_town\src\crates\host)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.77s
+     Running unittests src\lib.rs (target\debug\deps\host-b25cf45c25ed8b9e.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+
+     Running unittests src\main.rs (target\debug\deps\host-f40eaa1d3fd3e80a.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\town-map.rs (target\debug\deps\town_map-bf3d1226ecc00b2c.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\host.rs (target\debug\deps\host-6f31809cddd223cd.exe)
+
+running 3 tests
+test visibility::spectator_roster_has_no_thought ... ok
+test visibility::recording_preserves_full_roster_with_thoughts ... ok
+test visibility::controller_sees_only_own_thought ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 57 filtered out; finished in 4.21s
+
+[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?

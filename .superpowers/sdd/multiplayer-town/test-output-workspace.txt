@@ -1,0 +1,1185 @@
+   Compiling host v0.1.0 (E:\my_project\my_town\src\crates\host)
+   Compiling manager v0.1.0 (E:\my_project\my_town\src\crates\manager)
+memory allocation of 1548288 bytes failed
+error[E0786]: found invalid metadata files for crate `icu_normalizer` which `manager` depends on
+   --> crates\manager\tests\common\mod.rs:104:25
+    |
+104 |         for (_, map) in manager::storage::BUILTIN_TOWNS {
+    |                         ^^^^^^^
+    |
+    = note: failed to mmap rmeta metadata: 'E:\my_project\my_town\src\target\debug\deps\libicu_normalizer-36e0d8c18e30da4c.rmeta'
+    = note: failed to mmap file 'E:\my_project\my_town\src\target\debug\deps\libicu_normalizer-36e0d8c18e30da4c.rlib': 椤甸潰鏂囦欢澶皬锛屾棤娉曞畬鎴愭搷浣溿€?(os error 1455)
+    = note: failed to mmap rmeta metadata: 'E:\my_project\my_town\src\target\debug\deps\libicu_normalizer-e0072fa7829a2029.rmeta'
+
+error[E0786]: found invalid metadata files for crate `hashbrown` which `manager` depends on
+   --> crates\manager\tests\common\mod.rs:104:25
+    |
+104 |         for (_, map) in manager::storage::BUILTIN_TOWNS {
+    |                         ^^^^^^^
+    |
+    = note: failed to mmap rmeta metadata: 'E:\my_project\my_town\src\target\debug\deps\libhashbrown-43ad2ab337bc01a7.rmeta'
+    = note: failed to mmap file 'E:\my_project\my_town\src\target\debug\deps\libhashbrown-43ad2ab337bc01a7.rlib': 椤甸潰鏂囦欢澶皬锛屾棤娉曞畬鎴愭搷浣溿€?(os error 1455)
+    = note: failed to mmap rmeta metadata: 'E:\my_project\my_town\src\target\debug\deps\libhashbrown-3e9dcf50e2782644.rmeta'
+    = note: failed to mmap file 'C:\Users\scydr\.rustup\toolchains\1.88.0-x86_64-pc-windows-msvc\lib\rustlib\x86_64-pc-windows-msvc\lib\libhashbrown-d20509d97af05356.rlib': 椤甸潰鏂囦欢澶皬锛屾棤娉曞畬鎴愭搷浣溿€?(os error 1455)
+
+error[E0460]: found possibly newer version of crate `sha2` which `manager` depends on
+   --> crates\manager\tests\common\mod.rs:104:25
+    |
+104 |         for (_, map) in manager::storage::BUILTIN_TOWNS {
+    |                         ^^^^^^^
+    |
+    = note: perhaps that crate needs to be recompiled?
+    = note: the following crate versions were found:
+            crate `sha2`: E:\my_project\my_town\src\target\debug\deps\libsha2-3184eae480bc454c.rmeta
+            crate `sha2`: E:\my_project\my_town\src\target\debug\deps\libsha2-c382f5c026a12747.rmeta
+            crate `manager`: \\?\E:\my_project\my_town\src\target\debug\deps\libmanager-567a6d8660334995.rlib
+
+error[E0786]: found invalid metadata files for crate `ring` which `host` depends on
+  --> crates\manager\src\main.rs:11:5
+   |
+11 |     host::process::install_shutdown_handler().map_err(|e| format!("瀹夎閫€鍑轰俊鍙峰鐞嗗け璐ワ細{e}"))?;
+   |     ^^^^
+   |
+   = note: failed to mmap rmeta metadata: 'E:\my_project\my_town\src\target\debug\deps\libring-cfe31149ca7d7355.rmeta'
+   = note: failed to mmap file 'E:\my_project\my_town\src\target\debug\deps\libring-cfe31149ca7d7355.rlib': 椤甸潰鏂囦欢澶皬锛屾棤娉曞畬鎴愭搷浣溿€?(os error 1455)
+   = note: failed to mmap rmeta metadata: 'E:\my_project\my_town\src\target\debug\deps\libring-43e389c0d840bd29.rmeta'
+
+error[E0786]: found invalid metadata files for crate `windows_sys` which `manager` depends on
+   --> crates\manager\tests\common\mod.rs:104:25
+    |
+104 |         for (_, map) in manager::storage::BUILTIN_TOWNS {
+    |                         ^^^^^^^
+    |
+    = note: failed to mmap rmeta metadata: 'E:\my_project\my_town\src\target\debug\deps\libwindows_sys-d3bcdb827e77779a.rmeta'
+    = note: failed to mmap file 'E:\my_project\my_town\src\target\debug\deps\libwindows_sys-d3bcdb827e77779a.rlib': 椤甸潰鏂囦欢澶皬锛屾棤娉曞畬鎴愭搷浣溿€?(os error 1455)
+    = note: failed to mmap rmeta metadata: 'E:\my_project\my_town\src\target\debug\deps\libwindows_sys-72f2ef92e399a4d8.rmeta'
+
+error[E0786]: found invalid metadata files for crate `rustls` which `manager` depends on
+   --> crates\manager\tests\common\mod.rs:104:25
+    |
+104 |         for (_, map) in manager::storage::BUILTIN_TOWNS {
+    |                         ^^^^^^^
+    |
+    = note: failed to mmap rmeta metadata: 'E:\my_project\my_town\src\target\debug\deps\librustls-b5e7b4ea16acb535.rmeta'
+    = note: failed to mmap file 'E:\my_project\my_town\src\target\debug\deps\librustls-b5e7b4ea16acb535.rlib': 椤甸潰鏂囦欢澶皬锛屾棤娉曞畬鎴愭搷浣溿€?(os error 1455)
+    = note: failed to mmap file 'E:\my_project\my_town\src\target\debug\deps\librustls_pki_types-57faaf58ede5593d.rlib': 椤甸潰鏂囦欢澶皬锛屾棤娉曞畬鎴愭搷浣溿€?(os error 1455)
+    = note: failed to mmap rmeta metadata: 'E:\my_project\my_town\src\target\debug\deps\librustls-e94bbb9bd993767e.rmeta'
+    = note: failed to mmap rmeta metadata: 'E:\my_project\my_town\src\target\debug\deps\librustls_pki_types-94c42461f42e45f5.rmeta'
+
+error[E0786]: found invalid metadata files for crate `rustls` which `manager` depends on
+   --> crates\manager\tests\common\mod.rs:104:25
+    |
+104 |         for (_, map) in manager::storage::BUILTIN_TOWNS {
+    |                         ^^^^^^^
+    |
+    = note: failed to mmap rmeta metadata: 'E:\my_project\my_town\src\target\debug\deps\librustls-b5e7b4ea16acb535.rmeta'
+    = note: failed to mmap file 'E:\my_project\my_town\src\target\debug\deps\librustls-b5e7b4ea16acb535.rlib': 椤甸潰鏂囦欢澶皬锛屾棤娉曞畬鎴愭搷浣溿€?(os error 1455)
+    = note: failed to mmap rmeta metadata: 'E:\my_project\my_town\src\target\debug\deps\librustls_pki_types-57faaf58ede5593d.rmeta'
+    = note: failed to mmap file 'E:\my_project\my_town\src\target\debug\deps\librustls_pki_types-57faaf58ede5593d.rlib': 椤甸潰鏂囦欢澶皬锛屾棤娉曞畬鎴愭搷浣溿€?(os error 1455)
+    = note: failed to mmap rmeta metadata: 'E:\my_project\my_town\src\target\debug\deps\librustls-e94bbb9bd993767e.rmeta'
+
+error[E0463]: can't find crate for `manager`
+   --> crates\manager\tests\capacity.rs:178:19
+    |
+178 |     let storage = manager::storage::Storage::new(root.clone(), root.join("app"));
+    |                   ^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+ --> crates\manager\src\bin\fake-host.rs:9:5
+  |
+9 | use tungstenite::Message;
+  |     ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+   --> crates\manager\src\bin\fake-host.rs:101:26
+    |
+101 |     let Ok(mut socket) = tungstenite::accept(stream) else {
+    |                          ^^^^^^^^^^^ can't find crate
+
+error[E0460]: found possibly newer version of crate `rustls` which `manager` depends on
+   --> crates\manager\tests\common\mod.rs:104:25
+    |
+104 |         for (_, map) in manager::storage::BUILTIN_TOWNS {
+    |                         ^^^^^^^
+    |
+    = note: perhaps that crate needs to be recompiled?
+    = note: the following crate versions were found:
+            crate `rustls`: E:\my_project\my_town\src\target\debug\deps\librustls-e94bbb9bd993767e.rmeta
+            crate `manager`: \\?\E:\my_project\my_town\src\target\debug\deps\libmanager-567a6d8660334995.rlib
+
+error[E0463]: can't find crate for `manager`
+  --> crates\manager\tests\http.rs:44:20
+   |
+44 |     for (id, _) in manager::storage::BUILTIN_TOWNS {
+   |                    ^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\manager\tests\http.rs:251:39
+    |
+251 |     assert_eq!(saved["content_hash"], host::maps::hash(&saved).as_str());
+    |                                       ^^^^ can't find crate
+
+error: crate `icu_locale_core` required to be available in rlib format, but was not found in this form
+
+error: crate `litemap` required to be available in rlib format, but was not found in this form
+
+error: crate `icu_collections` required to be available in rlib format, but was not found in this form
+
+error[E0463]: can't find crate for `host`
+  --> crates\manager\src\main.rs:12:19
+   |
+12 |     let options = manager::Options::parse(std::env::args().skip(1))?;
+   |                   ^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\manager\src\main.rs:14:9
+   |
+14 |         host::process::stop_when_stdin_closes();
+   |         ^^^^ can't find crate
+
+error[E0463]: can't find crate for `manager`
+  --> crates\manager\src\main.rs:16:5
+   |
+16 |     manager::run(options)
+   |     ^^^^^^^ can't find crate
+
+For more information about this error, try `rustc --explain E0463`.
+For more information about this error, try `rustc --explain E0786`.
+error: could not compile `manager` (bin "fake-host") due to 2 previous errors
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `manager` (test "network") due to 1 previous error
+Some errors have detailed explanations: E0463, E0786.
+For more information about an error, try `rustc --explain E0463`.
+error: could not compile `manager` (bin "town-manager") due to 4 previous errors
+error: could not compile `manager` (test "capacity") due to 2 previous errors
+For more information about this error, try `rustc --explain E0460`.
+error: could not compile `manager` (test "library") due to 1 previous error
+error: could not compile `manager` (test "characters") due to 1 previous error
+error: could not compile `manager` (test "visibility") due to 1 previous error
+error: could not compile `manager` (test "members") due to 1 previous error
+error: could not compile `manager` (bin "town-manager" test)
+
+Caused by:
+  process didn't exit successfully: `C:\Users\scydr\.rustup\toolchains\1.88.0-x86_64-pc-windows-msvc\bin\rustc.exe --crate-name town_manager --edition=2021 crates\manager\src\main.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat --emit=dep-info,link -C embed-bitcode=no -C debuginfo=2 --test --check-cfg cfg(docsrs,test) --check-cfg "cfg(feature, values())" -C metadata=f8704b902ddc0202 -C extra-filename=-739dac384abaf17d --out-dir E:\my_project\my_town\src\target\debug\deps -C incremental=E:\my_project\my_town\src\target\debug\incremental -L dependency=E:\my_project\my_town\src\target\debug\deps --extern agent=E:\my_project\my_town\src\target\debug\deps\libagent-8d989f10bff440cc.rlib --extern argon2=E:\my_project\my_town\src\target\debug\deps\libargon2-8b742db375b0352b.rlib --extern host=E:\my_project\my_town\src\target\debug\deps\libhost-359acab4b7daa519.rlib --extern manager=E:\my_project\my_town\src\target\debug\deps\libmanager-567a6d8660334995.rlib --extern protocol=E:\my_project\my_town\src\target\debug\deps\libprotocol-f24bb065305e7ed1.rlib --extern rand=E:\my_project\my_town\src\target\debug\deps\librand-f2e5e5294c624c4b.rlib --extern serde=E:\my_project\my_town\src\target\debug\deps\libserde-8d2877d95ec803fc.rlib --extern serde_json=E:\my_project\my_town\src\target\debug\deps\libserde_json-a5096cca70f0e652.rlib --extern sha2=E:\my_project\my_town\src\target\debug\deps\libsha2-103ea6989e5fc6bb.rlib --extern tungstenite=E:\my_project\my_town\src\target\debug\deps\libtungstenite-ccca588aef0526a4.rlib -L native=E:\my_project\my_town\src\target\debug\build\libsqlite3-sys-3f0c0bfb2d16c974\out -L native=E:\my_project\my_town\src\target\debug\build\ring-0e7e36b680d6fef8\out -L "native=d:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\MSVC\14.44.35207\atlmfc\lib\x64" -L native=C:\Users\scydr\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows_x86_64_msvc-0.52.6\lib` (exit code: 0xc0000409, STATUS_STACK_BUFFER_OVERRUN)
+error: crate `webpki` required to be available in rlib format, but was not found in this form
+
+error: crate `url` required to be available in rlib format, but was not found in this form
+
+error: crate `idna` required to be available in rlib format, but was not found in this form
+
+error: crate `icu_normalizer` required to be available in rlib format, but was not found in this form
+
+error[E0463]: can't find crate for `host`
+ --> crates\manager\src\creation.rs:6:5
+  |
+6 | use host::application::Application;
+  |     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+ --> crates\manager\src\library.rs:6:5
+  |
+6 | use host::application::Application;
+  |     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+ --> crates\manager\src\library.rs:7:5
+  |
+7 | use host::library::{mock_generated, render_persona, tidy_generated, Library};
+  |     ^^^^ can't find crate
+
+Some errors have detailed explanations: E0460, E0463.
+For more information about an error, try `rustc --explain E0460`.
+error: could not compile `host` (bin "town-map" test) due to 3 previous errors
+error: could not compile `manager` (test "http") due to 3 previous errors
+error[E0463]: can't find crate for `tungstenite`
+  --> crates\host\tests\support\mod.rs:13:5
+   |
+13 | use tungstenite::{Message, WebSocket};
+   |     ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\manager\src\builtin.rs:23:28
+   |
+23 |                 Ok(app) => host::builtin_store::work(&app),
+   |                            ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\manager\src\creation.rs:38:58
+   |
+38 | pub(crate) fn active_model(app: &Application) -> Result<(host::llm::LlmTarget, String), ApiError> {
+   |                                                          ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\manager\src\creation.rs:39:21
+   |
+39 |     let providers = host::config::load_providers(&app.providers_path)?;
+   |                     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\manager\src\creation.rs:50:23
+   |
+50 |     let credentials = host::config::load_credentials(&app.credentials_path)?;
+   |                       ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\manager\src\creation.rs:51:18
+   |
+51 |     let target = host::llm::LlmTarget::active(&providers, &credentials)
+   |                  ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\manager\src\creation.rs:84:16
+   |
+84 |     let text = host::llm::chat_completion(&target, &prompt)
+   |                ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\manager\src\creation.rs:99:23
+   |
+99 |         let catalog = host::props::PropLibrary::load(
+   |                       ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\manager\src\creation.rs:106:9
+    |
+106 |         host::maps::validate(document, &catalog, Path::new(&app.scene_assets_path))?;
+    |         ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\manager\src\creation.rs:188:21
+    |
+188 |         let input = host::maps::hash(&document["generation"]["spec"]);
+    |                     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\manager\src\creation.rs:191:16
+    |
+191 |     let hash = host::maps::hash(&document);
+    |                ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\manager\src\error.rs:45:11
+   |
+45 | impl From<host::HostError> for ApiError {
+   |           ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\manager\src\error.rs:46:16
+   |
+46 |     fn from(e: host::HostError) -> Self {
+   |                ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\manager\src\error.rs:48:13
+   |
+48 |             host::HostError::Io(message) => {
+   |             ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\manager\src\hosts.rs:144:32
+    |
+144 |             let player_token = host::player_token::sign(&self.player_token_key, player_id, expires)
+    |                                ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\manager\src\hosts.rs:196:25
+    |
+196 |         let mut child = host::process::no_console(&mut command)
+    |                         ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\manager\src\hosts.rs:245:28
+    |
+245 |         let player_token = host::player_token::sign(&self.player_token_key, player_id, expires)
+    |                            ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\manager\src\hosts.rs:323:30
+    |
+323 |                 let stream = host::shutdown::request(record.shutdown_port, &record.shutdown_token)
+    |                              ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\manager\src\hosts.rs:335:23
+    |
+335 |                 match host::shutdown::receive(&mut closing.stream) {
+    |                       ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\manager\src\library.rs:26:29
+   |
+26 |     pub(crate) fn new(app: &host::application::Application) -> Self {
+   |                             ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\manager\src\library.rs:114:20
+    |
+114 |         let text = host::llm::chat_completion(&target, &prompt)
+    |                    ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\manager\src\routes.rs:217:23
+    |
+217 |             return ok(host::models::read(&crate::creation::load_app(
+    |                       ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\manager\src\routes.rs:223:23
+    |
+223 |             return ok(host::models::write(&app, &body(req)?)?);
+    |                       ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\manager\src\routes.rs:227:23
+    |
+227 |             return ok(host::models::check(&app, &body(req)?)?);
+    |                       ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\manager\src\routes.rs:232:23
+    |
+232 |             return ok(host::builtin_store::status(&config)?);
+    |                       ^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+ --> crates\host\tests\avatar.rs:4:5
+  |
+4 | use tungstenite::WebSocket;
+  |     ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\manager\src\routes.rs:238:27
+    |
+238 |                 return ok(host::builtin_store::check(&config)?);
+    |                           ^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+ --> crates\host\tests\characters.rs:8:5
+  |
+8 | use tungstenite::WebSocket;
+  |     ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\manager\src\routes.rs:240:26
+    |
+240 |             let status = host::builtin_store::act(&config, &request)?;
+    |                          ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+ --> crates\host\tests\content.rs:4:5
+  |
+4 | use host::application::{
+  |     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\manager\src\storage.rs:56:5
+   |
+56 |     host::persistence::atomic_write(path, &[text, b"\n".to_vec()].concat())?;
+   |     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\manager\src\storage.rs:79:50
+   |
+79 |     if document["content_hash"].as_str() != Some(host::maps::hash(document).as_str()) {
+   |                                                  ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+ --> crates\host\tests\persistence.rs:6:5
+  |
+6 | use host::{persistence::SaveStore, world_settings::WorldSettings};
+  |     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\manager\src\lib.rs:144:9
+    |
+144 |         host::process::stopping()
+    |         ^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+ --> crates\host\tests\persistence.rs:9:5
+  |
+9 | use tungstenite::WebSocket;
+  |     ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\manager\src\lib.rs:239:26
+    |
+239 |             .is_some_and(host::process::still_running);
+    |                          ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+ --> crates\host\tests\player_token.rs:5:5
+  |
+5 | use host::player_token;
+  |     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\manager\src\lib.rs:314:9
+    |
+314 |         host::persistence::atomic_write(ready, ready_json.to_string().as_bytes())
+    |         ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\host\tests\resident_files.rs:12:5
+   |
+12 | use host::persistence::SaveStore;
+   |     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+  --> crates\host\tests\resident_host.rs:13:5
+   |
+13 | use tungstenite::WebSocket;
+   |     ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\manager\src\lib.rs:337:12
+    |
+337 |     while !host::process::stopping() {
+    |            ^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+ --> crates\host\tests\world_settings.rs:5:5
+  |
+5 | use tungstenite::WebSocket;
+  |     ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+ --> crates\host\tests\weather.rs:5:5
+  |
+5 | use tungstenite::WebSocket;
+  |     ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\host\tests\support\mod.rs:95:37
+   |
+95 |         doc["content_hash"] = json!(host::maps::hash(&doc));
+   |                                     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+   --> crates\host\tests\support\mod.rs:221:21
+    |
+221 |                     tungstenite::client(format!("ws://127.0.0.1:{port}/{query}"), stream).unwrap();
+    |                     ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+   --> crates\host\tests\support\mod.rs:362:5
+    |
+362 |     tungstenite::client(format!("ws://{address}"), stream)
+    |     ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\tests\support\mod.rs:377:17
+    |
+377 |     let token = host::player_token::sign(key, player, expires).unwrap();
+    |                 ^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+   --> crates\host\tests\support\mod.rs:378:5
+    |
+378 |     tungstenite::client(format!("ws://{address}/?player={token}"), stream)
+    |     ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\tests\commands.rs:373:17
+    |
+373 |     let saved = host::config::save_providers(
+    |                 ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\tests\commands.rs:375:10
+    |
+375 |         &host::config::ProvidersFile::default(),
+    |          ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\host\tests\content.rs:26:19
+   |
+26 |     let catalog = host::props::PropLibrary::load(
+   |                   ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\host\tests\content.rs:35:9
+   |
+35 |         host::maps::validate(&doc, &catalog, &repo_root().join(SCENE_ASSETS_PATH)).unwrap();
+   |         ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\host\tests\content.rs:37:15
+   |
+37 |     let map = host::maps::walk::compile(&doc, &topo).unwrap().unwrap();
+   |               ^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+  --> crates\host\tests\network.rs:26:9
+   |
+26 |         tungstenite::client(format!("ws://{address}"), late).expect("鎻℃墜璇锋眰鏅氬埌鐨勮繛鎺ヨ涓㈡帀浜?);
+   |         ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+  --> crates\host\tests\player_token.rs:21:10
+   |
+21 |     ws: &tungstenite::WebSocket<TcpStream>,
+   |          ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+  --> crates\host\tests\player_token.rs:23:13
+   |
+23 | ) -> Result<tungstenite::WebSocket<TcpStream>, String> {
+   |             ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+  --> crates\host\tests\player_token.rs:29:5
+   |
+29 |     tungstenite::client(&format!("ws://{addr}/?player={player}"), stream)
+   |     ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+  --> crates\host\tests\player_token.rs:36:10
+   |
+36 |     ws: &tungstenite::WebSocket<TcpStream>,
+   |          ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+  --> crates\host\tests\player_token.rs:39:13
+   |
+39 | ) -> Result<tungstenite::WebSocket<TcpStream>, String> {
+   |             ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+  --> crates\host\tests\player_token.rs:45:5
+   |
+45 |     tungstenite::client(
+   |     ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+   --> crates\host\tests\population.rs:244:32
+    |
+244 |     let population = |ws: &mut tungstenite::WebSocket<std::net::TcpStream>| {
+    |                                ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+   --> crates\host\tests\population.rs:363:27
+    |
+363 | fn join_receipts(ws: &mut tungstenite::WebSocket<std::net::TcpStream>, id: &str) -> usize {
+    |                           ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\tests\resident_files.rs:260:18
+    |
+260 |     let target = host::llm::LlmTarget {
+    |                  ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\tests\resident_files.rs:266:17
+    |
+266 |     let error = host::agent_worker::complete(&target, &request).unwrap_err();
+    |                 ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\tests\resident_files.rs:271:20
+    |
+271 |     let ordinary = host::agent_worker::complete(&target, &request).unwrap_err();
+    |                    ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+ --> crates\host\src\join.rs:9:5
+  |
+9 | use host::{
+  |     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+ --> crates\host\src\library_commands.rs:6:5
+  |
+6 | use host::{
+  |     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+ --> crates\host\src\network.rs:3:5
+  |
+3 | use host::{recording::Tape, HostError};
+  |     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+ --> crates\host\src\prefab_commands.rs:8:5
+  |
+8 | use host::{
+  |     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+ --> crates\host\src\prop_commands.rs:4:5
+  |
+4 | use host::{props::CORE_PREFIX, HostError};
+  |     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+ --> crates\host\src\recording_commands.rs:6:5
+  |
+6 | use host::{
+  |     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\host\src\resident_driver.rs:14:5
+   |
+14 | use host::{
+   |     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\host\src\runtime.rs:13:5
+   |
+13 | use host::{
+   |     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+ --> crates\host\src\settings.rs:8:5
+  |
+8 | use host::{application::Application, builtin, config, llm::LlmTarget, models, HostError};
+  |     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+ --> crates\host\src\startup.rs:2:5
+  |
+2 | use host::{
+  |     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+ --> crates\host\src\transaction.rs:5:5
+  |
+5 | use host::{population::Population, world_settings::WorldSettings, HostError};
+  |     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+ --> crates\host\src\world_commands.rs:3:5
+  |
+3 | use host::{
+  |     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\host\src\main.rs:29:5
+   |
+29 | use host::{
+   |     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `agent`
+ --> crates\host\src\avatar\command.rs:8:5
+  |
+8 | use agent::AgentError;
+  |     ^^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+ --> crates\host\src\avatar\command.rs:9:5
+  |
+9 | use kernel::KernelError;
+  |     ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+  --> crates\host\src\avatar\mod.rs:14:5
+   |
+14 | use kernel::KernelError;
+   |     ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+  --> crates\host\src\join.rs:14:5
+   |
+14 | use kernel::{
+   |     ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+ --> crates\host\src\network.rs:4:5
+  |
+4 | use kernel::World;
+  |     ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+  --> crates\host\src\network.rs:17:5
+   |
+17 | use tungstenite::{
+   |     ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\src\library_commands.rs:166:26
+    |
+166 |             let result = host::llm::chat_completion(&target, &prompt)
+    |                          ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\src\network.rs:191:35
+    |
+191 |                 if let Some(id) = host::player_token::verify(k, player_value, now) {
+    |                                   ^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+ --> crates\host\src\prop_commands.rs:5:5
+  |
+5 | use kernel::props::{Definition, Instance, MissingMaterial, Placement};
+  |     ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `agent`
+ --> crates\host\src\resident_driver.rs:9:5
+  |
+9 | use agent::{
+  |     ^^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+  --> crates\host\src\resident_driver.rs:23:5
+   |
+23 | use kernel::{Event, World};
+   |     ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\host\src\resident_driver.rs:59:13
+   |
+59 |             host::application::log_dir(),
+   |             ^^^^ can't find crate
+
+error[E0463]: can't find crate for `agent`
+  --> crates\host\src\runtime.rs:12:5
+   |
+12 | use agent::AgentError;
+   |     ^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\host\src\runtime.rs:24:25
+   |
+24 |     pub world_settings: host::world_settings::WorldSettings,
+   |                         ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\host\src\runtime.rs:33:23
+   |
+33 |     pub store: Option<host::persistence::SaveStore>,
+   |                       ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\host\src\runtime.rs:36:23
+   |
+36 |     pub prop_library: host::props::PropLibrary,
+   |                       ^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+  --> crates\host\src\runtime.rs:17:5
+   |
+17 | use kernel::World;
+   |     ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\host\src\runtime.rs:42:15
+   |
+42 |     pub tape: host::recording::Tape,
+   |               ^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+ --> crates\host\src\settings.rs:9:5
+  |
+9 | use kernel::{default_tuning, needs::NeedValues};
+  |     ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\src\settings.rs:474:29
+    |
+474 |                 file_bytes: host::agent_trace::FILE_BYTES,
+    |                             ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\src\settings.rs:475:29
+    |
+475 |                 keep_bytes: host::agent_trace::KEEP_BYTES,
+    |                             ^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+ --> crates\host\src\startup.rs:8:5
+  |
+8 | use kernel::{avatar::WalkMap, default_tuning, weather::WeatherRules, World};
+  |     ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\src\startup.rs:116:32
+    |
+116 |             a.save_file = Some(host::persistence::default_save_path()?);
+    |                                ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\src\startup.rs:141:16
+    |
+141 |     pub scene: host::maps::placement::ScenePlacer,
+    |                ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\src\startup.rs:152:20
+    |
+152 |         let topo = host::maps::runtime_topology(&self.topology_json, catalog)
+    |                    ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\src\startup.rs:173:20
+    |
+173 |     agent: Option<&host::agent_worker::AgentSave>,
+    |                    ^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+ --> crates\host\src\weather_commands.rs:6:5
+  |
+6 | use kernel::weather::WeatherRequest;
+  |     ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\src\world_commands.rs:277:24
+    |
+277 |             max_chars: host::world_settings::MAX_WORLDVIEW_CHARS,
+    |                        ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\host\src\main.rs:56:5
+   |
+56 |     host::process::install_shutdown_handler()
+   |     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\host\src\main.rs:61:9
+   |
+61 |         host::process::stop_with_parent();
+   |         ^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+  --> crates\host\src\main.rs:34:5
+   |
+34 | use kernel::World;
+   |     ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\host\src\main.rs:92:25
+   |
+92 |         let validated = host::maps::validate(document, catalog, Path::new(&app.scene_assets_path))?;
+   |                         ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+  --> crates\host\src\main.rs:94:20
+   |
+94 |         let walk = host::maps::walk::compile(document, &topo)?;
+   |                    ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\src\main.rs:104:21
+    |
+104 |         need_rules: host::config::load_need_rules(&app.needs_rules_path)?,
+    |                     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+   --> crates\host\src\avatar\command.rs:120:39
+    |
+120 |         if request.request_id.len() > kernel::ID_MAX_BYTES {
+    |                                       ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+   --> crates\host\src\avatar\command.rs:368:61
+    |
+368 |         if let Some(holder) = self.avatar_control.holder_of(kernel::avatar::ID) {
+    |                                                             ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+   --> crates\host\src\avatar\command.rs:376:40
+    |
+376 |         self.grant_control(connection, kernel::avatar::ID);
+    |                                        ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\src\main.rs:186:5
+    |
+186 |     host::maps::walk::restore_prop_positions(&mut world, args.save_file.as_deref())?;
+    |     ^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+   --> crates\host\src\avatar\command.rs:458:18
+    |
+458 |             Some(kernel::avatar::ID) => {
+    |                  ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\src\main.rs:216:13
+    |
+216 |             host::library::legacy_libraries(dir),
+    |             ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\src\main.rs:218:45
+    |
+218 |         (Some(dir), None) => (Some(dir.join(host::library::LIBRARY_DIR)), Vec::new()),
+    |                                             ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\src\main.rs:221:19
+    |
+221 |     let library = host::library::Library::load(
+    |                   ^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+  --> crates\host\src\avatar\mod.rs:39:13
+   |
+39 |     ledger: kernel::possession::Control,
+   |             ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\src\main.rs:250:16
+    |
+250 |         tasks: host::tasks::TaskPool::new(2, 4),
+    |                ^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+  --> crates\host\src\avatar\mod.rs:55:26
+   |
+55 |         let mut ledger = kernel::possession::Control::default();
+   |                          ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+  --> crates\host\src\avatar\mod.rs:89:44
+   |
+89 |         while self.ledger.receipts.len() > kernel::possession::RECEIPT_LIMIT {
+   |                                            ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\src\main.rs:312:14
+    |
+312 |         .map(host::shutdown::Control::listen)
+    |              ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\src\main.rs:318:9
+    |
+318 |         host::persistence::atomic_write(path, ready.to_string().as_bytes())?;
+    |         ^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+   --> crates\host\src\join.rs:121:47
+    |
+121 |                 joined_clock: r.joined_at.map(kernel::clock_string),
+    |                                               ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\src\main.rs:324:20
+    |
+324 |         let stop = host::process::take_stop_request() || host::process::parent_gone();
+    |                    ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\src\main.rs:324:58
+    |
+324 |         let stop = host::process::take_stop_request() || host::process::parent_gone();
+    |                                                          ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\src\main.rs:331:38
+    |
+331 |                 .is_none_or(|stream| host::shutdown::reply(stream, saved).is_ok());
+    |                                      ^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\src\main.rs:332:42
+    |
+332 |             if saved && (acknowledged || host::process::parent_gone()) {
+    |                                          ^^^^ can't find crate
+
+error[E0463]: can't find crate for `agent`
+   --> crates\host\src\library_commands.rs:162:22
+    |
+162 |         let prompt = agent::completion::template_prompt(&brief, &taken, &places);
+    |                      ^^^^^ can't find crate
+
+error[E0463]: can't find crate for `host`
+   --> crates\host\src\main.rs:335:16
+    |
+335 |             if host::process::parent_gone() {
+    |                ^^^^ can't find crate
+
+error[E0463]: can't find crate for `agent`
+   --> crates\host\src\library_commands.rs:167:34
+    |
+167 |                 .and_then(|text| agent::completion::parse_template(&text))
+    |                                  ^^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+   --> crates\host\src\network.rs:186:18
+    |
+186 |     let mut ws = tungstenite::accept_hdr(stream, |request: &Request, response: Response| {
+    |                  ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+   --> crates\host\src\network.rs:197:24
+    |
+197 |             return Err(tungstenite::http::Response::builder()
+    |                        ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+   --> crates\host\src\network.rs:211:17
+    |
+211 |             Err(tungstenite::http::Response::builder()
+    |                 ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+   --> crates\host\src\network.rs:291:17
+    |
+291 |             Err(tungstenite::Error::Io(e))
+    |                 ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `tungstenite`
+   --> crates\host\src\network.rs:303:13
+    |
+303 |         Err(tungstenite::Error::Io(e))
+    |             ^^^^^^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+   --> crates\host\src\network.rs:329:38
+    |
+329 |             .filter(|id| id.len() <= kernel::ID_MAX_BYTES)
+    |                                      ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+   --> crates\host\src\prefab_commands.rs:163:40
+    |
+163 |                 self.world.set_weather(kernel::weather::WeatherRequest {
+    |                                        ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+  --> crates\host\src\prop_commands.rs:37:27
+   |
+37 |             capabilities: kernel::props::capabilities(),
+   |                           ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+   --> crates\host\src\prop_commands.rs:280:14
+    |
+280 |         .map(kernel::props::action_description)
+    |              ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+   --> crates\host\src\prop_commands.rs:298:46
+    |
+298 |         .is_some_and(|t| !matches!(t.origin, kernel::content::Origin::Player))
+    |                                              ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+   --> crates\host\src\resident_driver.rs:197:40
+    |
+197 |                 format!("[{}] {text}", kernel::clock_string(minutes)),
+    |                                        ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+   --> crates\host\src\runtime.rs:347:36
+    |
+347 |             } => self.save_weather(kernel::weather::WeatherRequest {
+    |                                    ^^^^^^ can't find crate
+
+error: could not compile `manager` (test "auth") due to 4 previous errors
+error[E0463]: can't find crate for `kernel`
+   --> crates\host\src\settings.rs:550:17
+    |
+550 |                 kernel::needs::HEALTH_CRITICAL,
+    |                 ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+   --> crates\host\src\settings.rs:551:17
+    |
+551 |                 kernel::needs::HEALTH_DANGER,
+    |                 ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+   --> crates\host\src\settings.rs:552:17
+    |
+552 |                 kernel::needs::HEALTH_GOOD,
+    |                 ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+   --> crates\host\src\startup.rs:149:19
+    |
+149 |         catalog: &kernel::props::Catalog,
+    |                   ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+  --> crates\host\src\transaction.rs:10:12
+   |
+10 |     world: kernel::WorldCheckpoint,
+   |            ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `agent`
+  --> crates\host\src\transaction.rs:12:12
+   |
+12 |     agent: agent::runtime::ControlCheckpoint,
+   |            ^^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+  --> crates\host\src\weather_commands.rs:48:37
+   |
+48 |                     Abort::Rejected(kernel::KernelError::Weather { code, .. }) => *code,
+   |                                     ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+  --> crates\host\src\main.rs:87:15
+   |
+87 |     catalog: &kernel::props::Catalog,
+   |               ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+  --> crates\host\src\main.rs:93:20
+   |
+93 |         let topo = kernel::Topology::from_json(&validated.topology, catalog)?;
+   |                    ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+   --> crates\host\src\main.rs:110:45
+    |
+110 | fn load_weather_rules(path: &str) -> Result<kernel::weather::WeatherRules, HostError> {
+    |                                             ^^^^^^ can't find crate
+
+error[E0463]: can't find crate for `kernel`
+   --> crates\host\src\main.rs:113:16
+    |
+113 |     let rules: kernel::weather::WeatherRules = serde_json::from_str(&source)
+    |                ^^^^^^ can't find crate
+
+error[E0277]: the size for values of type `str` cannot be known at compilation time
+   --> crates\host\src\library_commands.rs:167:28
+    |
+167 |                 .and_then(|text| agent::completion::parse_template(&text))
+    |                            ^^^^ doesn't have a size known at compile-time
+    |
+    = help: the trait `Sized` is not implemented for `str`
+    = note: all function arguments must have a statically known size
+
+error[E0282]: type annotations needed
+   --> crates\host\src\prefab_commands.rs:190:32
+    |
+190 |                     if !target.contains_key(key) {
+    |                                ^^^^^^^^^^^^ cannot infer type of the type parameter `Q` declared on the method `contains_key`
+...
+193 |                     target.insert(key.clone(), value.clone());
+    |                                       ----- type must be known at this point
+    |
+help: consider specifying the generic argument
+    |
+190 |                     if !target.contains_key::<Q>(key) {
+    |                                            +++++
+
+error[E0277]: the size for values of type `str` cannot be known at compilation time
+   --> crates\host\src\settings.rs:314:16
+    |
+314 |             Ok(text) => Outcome::reply(agent_saved(request_id, Ok(()), &text))
+    |                ^^^^ doesn't have a size known at compile-time
+    |
+    = help: the trait `Sized` is not implemented for `str`
+    = note: all local variables must have a statically known size
+    = help: unsized locals are gated as an unstable feature
+
+error[E0277]: the size for values of type `str` cannot be known at compilation time
+   --> crates\host\src\settings.rs:314:13
+    |
+314 |             Ok(text) => Outcome::reply(agent_saved(request_id, Ok(()), &text))
+    |             ^^^^^^^^ doesn't have a size known at compile-time
+    |
+    = help: the trait `Sized` is not implemented for `str`
+note: required by a bound in `std::prelude::v1::Ok`
+   --> /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc\library\core\src\result.rs:552:5
+
+Some errors have detailed explanations: E0277, E0282, E0463.
+For more information about an error, try `rustc --explain E0277`.
+error: could not compile `host` (bin "host") due to 95 previous errors
+error: could not compile `manager` (lib test) due to 35 previous errors
+error: could not compile `host` (bin "host" test) due to 48 previous errors
+error: could not compile `host` (test "host") due to 33 previous errors

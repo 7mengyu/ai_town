@@ -1,0 +1,97 @@
+   Compiling host v0.1.0 (E:\my_project\my_town\src\crates\host)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.00s
+     Running tests\host.rs (target\debug\deps\host-6f31809cddd223cd.exe)
+
+running 60 tests
+test characters::player_connections_cannot_query_resident_status ... ok
+[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 閰嶇疆鏂囦欢 config/providers.json 鎹熷潖锛屽師鏂囦欢宸蹭繚鐣欙細key must be a string at line 1 column 2
+test characters::player_direct_creates_and_library_changes_are_rejected ... ok
+test characters::anonymous_connection_cannot_create_a_character_without_an_internal_session ... ok
+test characters::leaving_hands_the_character_back_to_ai_and_it_can_be_taken_again ... ok
+test characters::trusted_create_joins_and_the_player_can_possess ... ok
+test commands::observer_sets_body_only_while_paused_and_the_resident_just_feels_hungry ... ok
+test characters::a_player_cannot_control_two_residents_from_two_pages ... ok
+test commands::budget_exhaustion_pauses_the_town_until_limits_change_and_a_speed_is_chosen ... ok
+[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 淇濆瓨澶辫触锛屽唴瀛樼姸鎬佷繚鐣欙紝涓嬫妫€鏌ョ偣閲嶈瘯锛氬啓鍏?\\?\C:\Users\scydr\AppData\Local\Temp\town-host-test-32280-1796290796403753500-1\state\world.json 澶辫触锛氭嫆缁濊闂€?(os error 5)
+[host] 瀛樼洏宸叉仮澶?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 淇濆瓨澶辫触锛屽唴瀛樼姸鎬佷繚鐣欙紝涓嬫妫€鏌ョ偣閲嶈瘯锛氬啓鍏?\\?\C:\Users\scydr\AppData\Local\Temp\town-host-test-32280-1796290796404505000-14\state\world.json 澶辫触锛氭嫆缁濊闂€?(os error 5)
+[host] 瀛樼洏宸叉仮澶?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 瀹㈡埛绔秷鎭В鏋愬け璐ワ細missing field `text`
+test commands::receipts_go_only_to_the_connection_that_sent_the_command ... ok
+test commands::card_detail_goes_only_to_the_watching_connection_and_only_when_it_changes ... ok
+test commands::corrupt_providers_file_blocks_startup_and_is_never_overwritten ... ok
+test multiplayer::second_connection_possessing_the_same_resident_gets_occupied ... ok
+[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鍖栬韩鍔犲叆鍓嶇殑鍘熷瀛樻。锛歕\?\C:\Users\scydr\AppData\Local\Temp\town-host-test-32280-1796290796404086900-7\state\world.json.before-avatar-v1
+[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 澶╂皵鍔犲叆鍓嶇殑鍘熷瀛樻。锛歕\?\C:\Users\scydr\AppData\Local\Temp\town-host-test-32280-1796290796404086900-7\state\world.json.before-weather-v1
+test commands::the_world_fast_forwards_only_while_everyone_is_settled ... ok
+[host] 鍘嗗彶鎷嗘垚娴佹按鍓嶇殑鍘熷瀛樻。锛歕\?\C:\Users\scydr\AppData\Local\Temp\town-host-test-32280-1796290796404086900-7\state\world.json.before-history-v1
+[host] 绂诲満闄勮韩淇鍓嶇殑鍘熷瀛樻。锛歕\?\C:\Users\scydr\AppData\Local\Temp\town-host-test-32280-1796290796404086900-7\state\world.json.before-departed-possession-v1
+[host] 棰勫埗寮€灞€鎭㈠鍔犲叆鍓嶇殑鍘熷瀛樻。锛歕\?\C:\Users\scydr\AppData\Local\Temp\town-host-test-32280-1796290796404086900-7\state\world.json.before-prefab-setup-v1
+[host] 闄勮韩鎺у埗褰掑睘鍔犲叆鍓嶇殑鍘熷瀛樻。锛歕\?\C:\Users\scydr\AppData\Local\Temp\town-host-test-32280-1796290796404086900-7\state\world.json.before-possession-owner-v1
+test avatar::legacy_save_migration_preserves_residents ... ok
+test network::a_late_handshake_request_still_connects_and_holds_up_nobody ... ok
+test characters::dead_resident_status_keeps_the_corpse_and_reports_not_alive ... ok
+test multiplayer::world_keeps_running_while_two_players_hold_control ... ok
+test persistence::bad_or_incompatible_save_is_preserved_and_exclusive_lock_is_released ... ok
+test multiplayer::two_connections_each_possess_a_different_resident_and_move_independently ... ok
+test avatar::authoritative_input_single_controller_save_failure_and_restart ... ok
+test commands::frostlight_controls_are_world_scoped_transactional_and_survive_restart ... ok
+test agent_trace::trace_logs_stay_within_limits_and_full_prompts_follow_the_device_switch ... ok
+test persistence::host_saves_and_exits_on_its_own_when_stdin_closes ... ok
+test persistence::v8_possession_save_migrates_to_v9_without_owner_and_keeps_the_original ... ok
+test player_token::anonymous_connection_works_with_player_token_key ... ok
+test player_token::bad_signature_is_rejected ... ok
+test player_token::expired_token_is_rejected ... ok
+test player_token::malformed_player_token_is_rejected ... ok
+test player_token::old_anonymous_path_unchanged_without_player_key ... ok
+test player_token::player_token_takes_precedence_over_session ... ok
+test player_token::player_token_binds_possession_ownership_to_player_identity ... ok
+test avatar::miracle_switch_persists_and_the_avatar_revives_a_resident ... ok
+test player_token::valid_player_token_connects ... ok
+test persistence::deleting_a_library_prop_keeps_the_placed_copy_through_a_restart ... ok
+test player_token::resume_token_belongs_to_the_player_who_held_the_control ... ok
+[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 淇濆瓨澶辫触锛屽唴瀛樼姸鎬佷繚鐣欙紝涓嬫妫€鏌ョ偣閲嶈瘯锛氬啓鍏?\\?\C:\Users\scydr\AppData\Local\Temp\town-host-test-32280-1796290820708960100-40\state\world.json 澶辫触锛氭嫆缁濊闂€?(os error 5)
+[host] 鍔犲叆 op-1796290829773399300 澶辫触锛氫繚瀛樺け璐ワ紝鏈姞鍏ワ細鍐欏叆 \\?\C:\Users\scydr\AppData\Local\Temp\town-host-test-32280-1796290820708960100-40\state\world.json 澶辫触锛氭嫆缁濊闂€?(os error 5)
+test population::join_rolls_back_when_saving_fails_and_keeps_world_and_registry_consistent ... ok
+[host] 瀛樼洏宸叉仮澶?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 淇濆瓨澶辫触锛屽唴瀛樼姸鎬佷繚鐣欙紝涓嬫妫€鏌ョ偣閲嶈瘯锛氬啓鍏?\\?\C:\Users\scydr\AppData\Local\Temp\town-host-test-32280-1796290822336951700-44\state\world.json 澶辫触锛氭嫆缁濊闂€?(os error 5)
+test resident_files::a_v5_save_moves_its_history_into_the_journal_and_keeps_the_original ... ok
+test resident_files::committed_world_survives_readable_projection_failure_and_repairs_on_retry ... ok
+test resident_files::context_sources_restore_from_committed_files_and_http_overflow_is_classified_before_clipping ... ok
+test resident_files::failed_world_commit_cannot_bring_the_future_back_and_restore_repairs_projection ... ok
+test population::every_town_shares_one_villager_library ... ok
+test population::a_residents_look_follows_the_template_and_survives_restart ... ok
+test recording::a_running_world_is_recorded_until_the_switch_is_turned_off ... ok
+test content::published_maps_props_and_library_load_in_the_host ... ok
+test persistence::killed_host_restores_memory_time_activity_then_reset_replaces_save ... ok
+test resident_host::residents_without_a_model_wait_until_one_is_chosen ... ok
+test population::joining_while_running_keeps_the_first_resident_and_survives_restart ... ok
+test possession::possession_lease_actions_rollback_reconnect_and_restart_use_the_original_resident ... ok
+test possession::resident_release_does_not_write_receipts_into_offstage_avatar ... ok
+test resident_host::residents_use_independent_models_and_the_binding_survives_restart ... ok
+test recording::a_reel_cut_off_by_a_crash_is_sealed_when_the_world_opens_again ... ok
+test visibility::controller_sees_only_own_thought ... ok
+test visibility::spectator_roster_has_no_thought ... ok
+[host] 瀛樼洏宸叉仮澶?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 淇濆瓨澶辫触锛屽唴瀛樼姸鎬佷繚鐣欙紝涓嬫妫€鏌ョ偣閲嶈瘯锛氬啓鍏?\\?\C:\Users\scydr\AppData\Local\Temp\town-host-test-32280-1796290837243897200-60\state\world.json 澶辫触锛氭嫆缁濊闂€?(os error 5)
+test weather::failed_weather_save_rolls_back_and_can_retry_same_request ... ok
+test visibility::recording_preserves_full_roster_with_thoughts ... ok
+[host] 瀛樼洏宸叉仮澶?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 澶╂皵鍔犲叆鍓嶇殑鍘熷瀛樻。锛歕\?\C:\Users\scydr\AppData\Local\Temp\town-host-test-32280-1796290837406523200-61\state\world.json.before-weather-v1
+[host] 鍘嗗彶鎷嗘垚娴佹按鍓嶇殑鍘熷瀛樻。锛歕\?\C:\Users\scydr\AppData\Local\Temp\town-host-test-32280-1796290837406523200-61\state\world.json.before-history-v1
+[host] 绂诲満闄勮韩淇鍓嶇殑鍘熷瀛樻。锛歕\?\C:\Users\scydr\AppData\Local\Temp\town-host-test-32280-1796290837406523200-61\state\world.json.before-departed-possession-v1
+[host] 棰勫埗寮€灞€鎭㈠鍔犲叆鍓嶇殑鍘熷瀛樻。锛歕\?\C:\Users\scydr\AppData\Local\Temp\town-host-test-32280-1796290837406523200-61\state\world.json.before-prefab-setup-v1
+[host] 闄勮韩鎺у埗褰掑睘鍔犲叆鍓嶇殑鍘熷瀛樻。锛歕\?\C:\Users\scydr\AppData\Local\Temp\town-host-test-32280-1796290837406523200-61\state\world.json.before-possession-owner-v1
+[host] 淇濆瓨澶辫触锛屽唴瀛樼姸鎬佷繚鐣欙紝涓嬫妫€鏌ョ偣閲嶈瘯锛氬啓鍏?\\?\C:\Users\scydr\AppData\Local\Temp\town-host-test-32280-1796290839203178500-63\state\world.json 澶辫触锛氭嫆缁濊闂€?(os error 5)
+test resident_host::sessions_resume_in_the_formal_host_without_repeating_actions ... ok
+[host] 瀛樼洏宸叉仮澶?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 闄勮韩鐩爣韬唤鏃犳晥
+test weather::weather_control_is_durable_idempotent_and_world_scoped ... ok
+[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 棰勫埗寮€灞€鎭㈠鍔犲叆鍓嶇殑鍘熷瀛樻。锛歕\?\C:\Users\scydr\AppData\Local\Temp\town-host-test-32280-1796290839203178500-63\state\world.json.before-prefab-setup-v1
+[host] 闄勮韩鎺у埗褰掑睘鍔犲叆鍓嶇殑鍘熷瀛樻。锛歕\?\C:\Users\scydr\AppData\Local\Temp\town-host-test-32280-1796290839203178500-63\state\world.json.before-possession-owner-v1
+test world_settings::worldview_reaches_existing_and_new_residents_survives_restart_and_reset_requires_setup ... ok
+[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 闄勮韩鐩爣韬唤鏃犳晥
+test weather::legacy_v4_migration_preserves_world_and_backs_up_original ... ok
+[host] 澶╂皵闅忔満鐘舵€佹棤鏁?[host] 闄勮韩鐩爣韬唤鏃犳晥
+[host] 绂诲満闄勮韩淇鍓嶇殑鍘熷瀛樻。锛歕\?\C:\Users\scydr\AppData\Local\Temp\town-host-test-32280-1796290821809804700-43\state\world.json.before-departed-possession-v1
+[host] 棰勫埗寮€灞€鎭㈠鍔犲叆鍓嶇殑鍘熷瀛樻。锛歕\?\C:\Users\scydr\AppData\Local\Temp\town-host-test-32280-1796290821809804700-43\state\world.json.before-prefab-setup-v1
+[host] 闄勮韩鎺у埗褰掑睘鍔犲叆鍓嶇殑鍘熷瀛樻。锛歕\?\C:\Users\scydr\AppData\Local\Temp\town-host-test-32280-1796290821809804700-43\state\world.json.before-possession-owner-v1
+test possession::possessed_tide_winner_releases_the_client_and_restores_new_and_legacy_saves ... ok
+
+test result: ok. 60 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 65.53s
+
+[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?[host] 鏍囧噯杈撳叆宸插叧闂紝鎸夌埗杩涚▼閫€鍑哄鐞嗭細淇濆瓨鍚庨€€鍑?
