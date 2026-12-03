@@ -215,13 +215,19 @@ impl Members {
         Ok(None)
     }
 
-    /// 指派房主：房主自动成为成员
+    /// 指派房主：房主自动成为成员；满员时不能再把非成员拉进来。
     pub fn set_owner(&self, id: &str, user: &User) -> Result<(), ApiError> {
         let dir = self.town_dir(id)?;
         let _guard = self.lock_file();
         let mut file = self.read_members(&dir)?;
+        let is_member = file.members.iter().any(|m| m.user == user.id);
+        if !is_member && file.members.len() >= MAX_MEMBERS {
+            return Err(ApiError::bad(format!(
+                "该世界玩家已满（上限 {MAX_MEMBERS} 人）"
+            )));
+        }
         file.owner = Some(user.id.clone());
-        if !file.members.iter().any(|m| m.user == user.id) {
+        if !is_member {
             file.members.push(MemberEntry {
                 user: user.id.clone(),
                 joined_at: unix_now(),

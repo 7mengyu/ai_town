@@ -94,8 +94,13 @@ fn new_code(manager: &Manager, admin: &str) -> String {
     body["code"].as_str().unwrap().to_owned()
 }
 
-/// 注册一个玩家，返回会话 Cookie
-fn register_player(manager: &Manager, code: &str, nickname: &str, password: &str) -> String {
+/// 注册一个玩家，返回会话 Cookie 与用户 id
+fn register_player(
+    manager: &Manager,
+    code: &str,
+    nickname: &str,
+    password: &str,
+) -> (String, String) {
     let response = raw_call(
         manager,
         "POST",
@@ -104,7 +109,38 @@ fn register_player(manager: &Manager, code: &str, nickname: &str, password: &str
         None,
     );
     assert_eq!(response[9..12].parse::<u16>().unwrap(), 200);
-    session_cookie(&response).expect("注册应签发会话 Cookie")
+    let cookie = session_cookie(&response).expect("注册应签发会话 Cookie");
+    (
+        cookie,
+        body_of(&response)["id"].as_str().unwrap().to_owned(),
+    )
+}
+
+/// 建好邀请码并让 6 名玩家依次加入；返回邀请码与各玩家的（会话 Cookie, 用户 id）
+fn six_members(manager: &Manager, admin: &str) -> (String, Vec<(String, String)>) {
+    let (status, body) = call(
+        manager,
+        "GET",
+        &format!("/api/towns/{TOWN}/invite"),
+        &json!({}),
+        Some(admin),
+    );
+    assert_eq!(status, 200, "{body}");
+    let code = body["code"].as_str().unwrap().to_owned();
+    let mut players = Vec::new();
+    for i in 0..6 {
+        let (player, player_id) = register_player(
+            manager,
+            &new_code(manager, admin),
+            &format!("player{i}"),
+            &format!("player-pass-{i}"),
+        );
+        let (status, body) = join(manager, &player, &code);
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["world_id"], TOWN);
+        players.push((player, player_id));
+    }
+    (code, players)
 }
 
 fn join(manager: &Manager, user: &str, code: &str) -> (u16, Value) {
@@ -198,33 +234,11 @@ fn server_rejects_the_eleventh_world_but_repeated_save_still_succeeds() {
 fn world_rejects_the_seventh_member_but_rejoining_still_succeeds() {
     let manager = admin_manager("capacity-members");
     let admin = admin_login(&manager);
-    let (status, body) = call(
-        &manager,
-        "GET",
-        &format!("/api/towns/{TOWN}/invite"),
-        &json!({}),
-        Some(&admin),
-    );
-    assert_eq!(status, 200, "{body}");
-    let code = body["code"].as_str().unwrap().to_owned();
-
     // 6 名普通玩家依次加入都成功
-    let mut players = Vec::new();
-    for i in 0..6 {
-        let player = register_player(
-            &manager,
-            &new_code(&manager, &admin),
-            &format!("player{i}"),
-            &format!("player-pass-{i}"),
-        );
-        let (status, body) = join(&manager, &player, &code);
-        assert_eq!(status, 200, "{body}");
-        assert_eq!(body["world_id"], TOWN);
-        players.push(player);
-    }
+    let (code, players) = six_members(&manager, &admin);
 
     // 第 7 名被拒，文案说明 6 人上限
-    let seventh = register_player(
+    let (seventh, _) = register_player(
         &manager,
         &new_code(&manager, &admin),
         "player7",
@@ -241,7 +255,53 @@ fn world_rejects_the_seventh_member_but_rejoining_still_succeeds() {
     assert_eq!(status, 400, "{body}");
 
     // 已在世界里的玩家重复加入仍成功
-    let (status, body) = join(&manager, &players[0], &code);
+    let (status, body) = join(&manager, &players[0].0, &code);
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["world_id"], TOWN);
+}
+
+#[test]
+fn owner_assignment_respects_the_member_limit() {
+    let manager = admin_manager("capacity-owner");
+    let admin = admin_login(&manager);
+    let (_code, players) = six_members(&manager, &admin);
+    let (_, outsider_id) = register_player(
+        &manager,
+        &new_code(&manager, &admin),
+        "outsider",
+        "player-pass-6",
+    );
+
+    // 满员时不能把非成员指派成房主
+    let (status, body) = call(
+        &manager,
+        "POST",
+        &format!("/api/admin/towns/{TOWN}/owner"),
+        &json!({ "user_id": outsider_id }),
+        Some(&admin),
+    );
+    assert_eq!(status, 400, "{body}");
+    let error = body["error"].as_str().unwrap_or_default();
+    assert!(error.contains("满"), "{body}");
+    assert!(error.contains('6'), "{body}");
+
+    // 指派已有成员为房主成功，成员数仍是 6
+    let (status, body) = call(
+        &manager,
+        "POST",
+        &format!("/api/admin/towns/{TOWN}/owner"),
+        &json!({ "user_id": players[0].1 }),
+        Some(&admin),
+    );
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = call(
+        &manager,
+        "GET",
+        &format!("/api/towns/{TOWN}/members"),
+        &json!({}),
+        Some(&admin),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["owner"], players[0].1.as_str());
+    assert_eq!(body["members"].as_array().unwrap().len(), 6);
 }
