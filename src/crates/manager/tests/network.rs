@@ -121,6 +121,33 @@ fn fake_host() -> &'static Path {
     Path::new(env!("CARGO_BIN_EXE_fake-host"))
 }
 
+fn host_args(manager: &Manager) -> Vec<String> {
+    let path = manager
+        .dir
+        .join("home/towns")
+        .join(TOWN)
+        .join("host-args.json");
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+}
+
+/// 冷启动世界沿用存档里的速度：管理服务不再固定传 --speed 0 把世界停在原地。
+#[test]
+fn start_does_not_force_a_paused_world() {
+    let manager =
+        Manager::start_env_host("start-speed", json!({}), &admin_env(), Some(fake_host()));
+    let user = login(&manager);
+    let host = format!("127.0.0.1:{}", manager.port);
+    let (status, body) = open(&manager, &user, &host);
+    assert_eq!(status, 200, "{body}");
+    let args = host_args(&manager);
+    let speed = args
+        .iter()
+        .position(|arg| arg == "--speed")
+        .map(|index| args[index + 1].as_str());
+    assert_ne!(speed, Some("0"), "冷启动不应强制暂停：{args:?}");
+    close_town(&manager, &user, &host);
+}
+
 #[test]
 fn bind_address_is_configurable_and_reaches_towns_api() {
     let mut env = admin_env().to_vec();

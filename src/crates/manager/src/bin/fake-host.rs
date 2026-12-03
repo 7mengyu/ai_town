@@ -14,6 +14,7 @@ fn main() {
     let mut bind = String::from("127.0.0.1");
     let mut ready_file: Option<PathBuf> = None;
     let mut shutdown_token = String::new();
+    let argv: Vec<String> = std::env::args().skip(1).collect();
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -45,6 +46,14 @@ fn main() {
     let shutdown = TcpListener::bind(("127.0.0.1", 0)).expect("绑定关闭端口失败");
     let shutdown_port = shutdown.local_addr().expect("读取关闭端口失败").port();
     if let Some(path) = &ready_file {
+        // 就绪文件旁边留一份启动参数：管理服务测试据此核对它传给世界进程的开关。
+        if let Some(dir) = path.parent() {
+            fs::write(
+                dir.join("host-args.json"),
+                serde_json::to_string(&argv).expect("启动参数可以序列化"),
+            )
+            .expect("写启动参数失败");
+        }
         let ready = json!({
             "pid": std::process::id(),
             "port": port,

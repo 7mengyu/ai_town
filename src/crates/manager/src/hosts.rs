@@ -175,7 +175,7 @@ impl Hosts {
         command
             .arg("--map-document")
             .arg(dir.join("map.json"))
-            .args(["--town-id", id, "--port", "0", "--speed", "0"])
+            .args(["--town-id", id, "--port", "0"])
             .arg("--save-file")
             .arg(dir.join("world.json"))
             .arg("--ready-file")

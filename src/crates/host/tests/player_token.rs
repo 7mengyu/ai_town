@@ -1,10 +1,11 @@
 //! Player token handshake integration tests: host started with --player-token-key
 //! validates ?player=<token> at WebSocket upgrade.
+use crate::avatar::{command, state};
 use crate::support::*;
 use host::player_token;
 use serde_json::json;
 use std::net::TcpStream;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const KEY: &str = "test-key-for-player-token-tests";
 
@@ -172,4 +173,92 @@ fn old_anonymous_path_unchanged_without_player_key() {
         json!({"type":"get_world_settings"}),
         "world_settings",
     );
+}
+
+/// 附身归属写的是 token 里的玩家 id，不是 host 内部的连接编号。
+#[test]
+fn player_token_binds_possession_ownership_to_player_identity() {
+    let mut town = Town::new();
+    town.args = map_args(MAP_2D);
+    town.args.extend(["--player-token-key".into(), KEY.into()]);
+    let mut host_ws = town.start();
+    let resident = join_id(&mut host_ws, "tpl_a");
+
+    let token = player_token::sign(KEY, "player-alpha", unix_now() + 3600).unwrap();
+    let mut player_ws = connect_with_player(&host_ws, &token).expect("有效 player token 应能连接");
+    let base = state(&mut player_ws);
+    let possessed = command(
+        &mut player_ws,
+        &base,
+        1,
+        json!({"kind":"possess","resident":resident}),
+    );
+    assert_eq!(possessed["ok"], true, "{possessed}");
+
+    // 名册广播给所有连接：被附身居民的控制归属应是玩家 id。
+    let roster = until(&mut host_ws, |m| {
+        m["type"] == "roster"
+            && members(m)
+                .iter()
+                .any(|member| member["id"] == resident && member.get("controlled_by").is_some())
+    });
+    let member = members(&roster)
+        .into_iter()
+        .find(|member| member["id"] == resident)
+        .expect("名册里应有被附身的居民");
+    assert_eq!(
+        member["controlled_by"], "player-alpha",
+        "控制归属应为 token 里的玩家 id：{member}"
+    );
+    town.shutdown();
+}
+
+/// 玩家 A 的恢复凭据被玩家 B 的连接使用时应被拒绝；A 自己重连仍可接回。
+#[test]
+fn resume_token_belongs_to_the_player_who_held_the_control() {
+    let mut town = Town::new();
+    town.args = map_args(MAP_2D);
+    town.args.extend(["--player-token-key".into(), KEY.into()]);
+    let mut host_ws = town.start();
+    let resident = join_id(&mut host_ws, "tpl_a");
+
+    let alpha = player_token::sign(KEY, "player-alpha", unix_now() + 3600).unwrap();
+    let beta = player_token::sign(KEY, "player-beta", unix_now() + 3600).unwrap();
+    let mut ws_alpha = connect_with_player(&host_ws, &alpha).expect("玩家 A 应能连接");
+    let base = state(&mut ws_alpha);
+    let possessed = command(
+        &mut ws_alpha,
+        &base,
+        1,
+        json!({"kind":"possess","resident":resident}),
+    );
+    assert_eq!(possessed["ok"], true, "{possessed}");
+    let resume_token = possessed["state"]["resume_token"].clone();
+    assert!(resume_token.is_string(), "{possessed}");
+    drop(ws_alpha);
+    std::thread::sleep(Duration::from_millis(200));
+
+    let mut ws_beta = connect_with_player(&host_ws, &beta).expect("玩家 B 应能连接");
+    let beta_base = state(&mut ws_beta);
+    let stolen = command(
+        &mut ws_beta,
+        &beta_base,
+        1,
+        json!({"kind":"resume","token":resume_token}),
+    );
+    assert_eq!(stolen["ok"], false, "另一个玩家不应能接回控制：{stolen}");
+    assert_eq!(stolen["code"], "control_lost", "{stolen}");
+
+    // 拒绝 B 不影响凭据：原玩家重连仍能接回自己的居民。
+    let mut ws_alpha = connect_with_player(&host_ws, &alpha).expect("玩家 A 重连");
+    let again = state(&mut ws_alpha);
+    let resumed = command(
+        &mut ws_alpha,
+        &again,
+        1,
+        json!({"kind":"resume","token":resume_token}),
+    );
+    assert_eq!(resumed["ok"], true, "同一玩家重连应能接回：{resumed}");
+    assert_eq!(resumed["state"]["actor"]["id"], resident);
+    town.shutdown();
 }

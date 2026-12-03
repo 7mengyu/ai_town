@@ -425,6 +425,15 @@ impl Runtime {
                 "控制目标已交还给 AI，请重新附身",
             ));
         }
+        // 恢复凭据只在原玩家手里有意义：别的玩家拿着它也接不回控制。
+        if let (Some(player), Some(owner)) = (
+            self.connection_players.get(&connection),
+            self.world.controller_of(&actor),
+        ) {
+            if owner != player.as_str() {
+                return Err(AvatarFailure::ControlLost("控制已丢失，请重新附身"));
+            }
+        }
         self.avatar_control.remove(holder);
         self.grant_control(connection, &actor);
         Ok(())
