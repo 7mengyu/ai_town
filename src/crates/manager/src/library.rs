@@ -88,9 +88,10 @@ impl LibraryStore {
     }
 
     /// 一句话描述生成一份村民字段，只填表不保存；mock 时用固定回复，不连模型。
+    /// 固定回复模式不需要应用配置，`app` 传 None 即可。
     pub(crate) fn generate(
         &self,
-        app: &Application,
+        app: Option<&Application>,
         mock: bool,
         brief: &str,
     ) -> Result<TemplateFields, ApiError> {
@@ -107,6 +108,7 @@ impl LibraryStore {
             return mock_generated(brief, &taken_names).map_err(ApiError::from);
         }
         // 服务器统一一套模型密钥，沿用建镇时的服务商与凭据
+        let app = app.ok_or_else(|| ApiError::bad("请先在首页的「设定」里连接一个模型"))?;
         let (target, _provider) = crate::creation::active_model(app)?;
         let prompt = agent::completion::template_prompt(brief, &taken_names, &[]);
         let text = host::llm::chat_completion(&target, &prompt)
@@ -134,6 +136,8 @@ pub(crate) fn admin_api(app: &App, req: &Request, rest: &str) -> Result<Response
             200,
             &json!({ "templates": app.library.list()? }),
         )),
+        // 生成只有 POST；显式拦截，别把 "generate" 当成模板编号去查
+        ("GET" | "HEAD", "/generate") => Err(not_found()),
         ("GET" | "HEAD", path) => {
             let id = one_id(path)?;
             let (template, persona) = app.library.get(id)?;
@@ -149,8 +153,15 @@ pub(crate) fn admin_api(app: &App, req: &Request, rest: &str) -> Result<Response
                 .get("brief")
                 .and_then(Value::as_str)
                 .ok_or_else(|| ApiError::bad("请填写角色描述"))?;
-            let config = crate::creation::load_app(&app.config)?;
-            let fields = app.library.generate(&config, app.options.mock_llm, brief)?;
+            // 固定回复模式不读应用配置
+            let config = if app.options.mock_llm {
+                None
+            } else {
+                Some(crate::creation::load_app(&app.config)?)
+            };
+            let fields = app
+                .library
+                .generate(config.as_ref(), app.options.mock_llm, brief)?;
             Ok(Response::json(200, &json!({ "fields": fields })))
         }
         ("POST", "") => {

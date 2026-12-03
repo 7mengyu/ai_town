@@ -384,6 +384,43 @@ fn rejects_empty_or_too_long_briefs_without_saving() {
 }
 
 #[test]
+fn mock_generation_does_not_need_app_config() {
+    let manager = mock_admin_manager("library-generate-config");
+    let admin = admin_login(&manager);
+    // 固定回复模式不读用户目录里的应用配置，删掉后照样能生成
+    fs::remove_file(manager.dir.join("home/config/application.json")).unwrap();
+
+    let (status, body) = call(
+        &manager,
+        "POST",
+        "/api/admin/library/generate",
+        &json!({ "brief": "一个爱种花的邮差" }),
+        Some(&admin),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(!body["fields"]["name"]
+        .as_str()
+        .unwrap_or_default()
+        .is_empty());
+}
+
+#[test]
+fn get_generate_is_not_a_template_lookup() {
+    let manager = mock_admin_manager("library-generate-get");
+    let admin = admin_login(&manager);
+
+    let (status, body) = call(
+        &manager,
+        "GET",
+        "/api/admin/library/generate",
+        &json!({}),
+        Some(&admin),
+    );
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(body["error"], "操作不存在");
+}
+
+#[test]
 fn only_admins_reach_the_library() {
     let manager = admin_manager("library-perm");
     let admin = admin_login(&manager);
