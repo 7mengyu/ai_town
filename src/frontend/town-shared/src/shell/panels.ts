@@ -97,6 +97,7 @@ export function createPanels(input: ShellInputs) {
     if (r) action(r)
   }
   // 地图左上角的头像条：点头像和在地图上点人一样，先关掉道具卡，再选中并打开角色卡
+  const multiplayer = isMultiplayerEndpoint(input.selectedMap.endpoint)
   const strip = createResidentStrip({
     map,
     container: $('map'),
@@ -107,6 +108,9 @@ export function createPanels(input: ShellInputs) {
       infoPanel.open(id)
     },
     invite: () => void open.residents(),
+    inviteLabel: multiplayer ? '角色' : '邀请',
+    inviteTitle: multiplayer ? '角色：查看或选择要控制的村民' : '邀请村民：新建，或从村民库挑选',
+    inviteAria: multiplayer ? '角色' : '邀请村民',
     selected: () => infoPanel.selected(),
     avatarActive: () => avatar.active(),
     avatarResident: () => avatar.resident(),
@@ -226,6 +230,7 @@ export function createPanels(input: ShellInputs) {
     session,
     infoPanel,
     observed,
+    multiplayer,
     overlay: (on) => avatar.overlay(on),
     modelOptions: () => models.options(),
     connectModel: () => modelWait.connect(),
@@ -402,6 +407,7 @@ function createPages(
     observed: Map<string, ResidentContext>
     /** 菜单等覆盖层打开时停止化身移动 */
     overlay: (open: boolean) => void
+    multiplayer: boolean
     modelOptions: () => ModelOption[]
     connectModel: () => void
     joined: (list: JoinOutcome[], failed: string[], model: ModelOption | null) => void
@@ -415,7 +421,7 @@ function createPages(
   }
 ) {
   const { map, events, localeName, send, game } = input
-  const { session, infoPanel, observed } = panels
+  const { session, infoPanel, observed, multiplayer } = panels
   const diary = initDiary({
     send,
     game,
@@ -483,7 +489,7 @@ function createPages(
     characters,
     speeds,
     pauseHint,
-    multiplayer: isMultiplayerEndpoint(input.selectedMap.endpoint),
+    multiplayer,
   }
 }
 

@@ -84,6 +84,10 @@ interface StripDeps {
   open: (id: string) => void
   /** 点末尾的「邀请」：打开村民页 */
   invite: () => void
+  /** 末尾格子的字、提示和读屏名：多人联机里它打开角色面板，不再是邀请村民 */
+  inviteLabel?: string
+  inviteTitle?: string
+  inviteAria?: string
   /** 正在选中谁 */
   selected: () => string | null
   /** 控制化身中：点头像和数字键都不接 */
@@ -115,9 +119,9 @@ export function createResidentStrip(deps: StripDeps) {
   const add = button('', () => deps.invite(), 'strip-tile strip-add')
   const addFace = el('span', '', 'strip-face')
   addFace.append(gameIcon('plus', true))
-  add.append(addFace, el('span', '邀请', 'strip-name'))
-  add.title = '邀请村民：新建，或从村民库挑选'
-  add.setAttribute('aria-label', '邀请村民')
+  add.append(addFace, el('span', deps.inviteLabel ?? '邀请', 'strip-name'))
+  add.title = deps.inviteTitle ?? '邀请村民：新建，或从村民库挑选'
+  add.setAttribute('aria-label', deps.inviteAria ?? '邀请村民')
   const fold = button('', () => setFolded(true), 'strip-fold')
   fold.append(gameIcon('chevron', true))
   fold.title = '收起头像条'
