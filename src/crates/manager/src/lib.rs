@@ -14,6 +14,7 @@ mod positions;
 mod routes;
 pub mod storage;
 mod ws;
+mod world_proxy;
 
 use error::ApiError;
 use hosts::Hosts;
@@ -231,8 +232,16 @@ fn bind(port: u16, address: &str) -> Result<TcpListener, String> {
 }
 
 /// 世界进程的监听地址：管理服务开在局域网上时，世界也要让别的设备连得到；
-/// 只监听本机时保持回环，不额外暴露端口。
+/// 只监听本机时保持回环，不额外暴露端口。TOWN_WORLD_BIND 显式指定时优先。
 fn world_bind(manager_bind: &str) -> String {
+    world_bind_from(manager_bind, env_value("TOWN_WORLD_BIND").as_deref())
+}
+
+/// 纯函数：override_bind 有值直接用；否则按 manager 监听地址推断（回环出回环，其余出全网卡）。
+fn world_bind_from(manager_bind: &str, override_bind: Option<&str>) -> String {
+    if let Some(bind) = override_bind {
+        return bind.to_owned();
+    }
     let loopback = manager_bind.parse::<std::net::IpAddr>().map_or_else(
         |_| manager_bind.eq_ignore_ascii_case("localhost"),
         |ip| ip.is_loopback(),
@@ -340,6 +349,15 @@ fn connection(app: &App, mut stream: TcpStream) {
         .peer_addr()
         .map(|a| a.ip().to_string())
         .unwrap_or_else(|_| "unknown".into());
+    // 世界的 WebSocket 升级先于 HTTP 层识别：peek 只看不消费数据，握手由代理自己完成；
+    // 不是 /world/ 升级就返回 None，连接继续走普通 HTTP。
+    if let Some(upgrade) = world_proxy::peek(&stream) {
+        world_proxy::serve(app, stream, upgrade);
+        return;
+    }
+    // peek 为了等请求头把读超时临时改短到 50ms；走普通 HTTP 分支必须恢复成 30 秒，
+    // 否则 http::read_request 读头会在 50ms 内超时失败。
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let mut request = match http::read_request(&mut stream) {
         Ok(Some(request)) => request,
         Ok(None) => return,
@@ -377,4 +395,20 @@ fn connection(app: &App, mut stream: TcpStream) {
     };
     let response = routes::handle(app, &request);
     let _ = http::write_response(&mut stream, &response, request.method == "HEAD");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::world_bind_from;
+
+    #[test]
+    fn world_bind_prefers_explicit_override() {
+        assert_eq!(world_bind_from("0.0.0.0", Some("127.0.0.1")), "127.0.0.1");
+    }
+
+    #[test]
+    fn world_bind_keeps_lan_behavior_without_override() {
+        assert_eq!(world_bind_from("0.0.0.0", None), "0.0.0.0");
+        assert_eq!(world_bind_from("127.0.0.1", None), "127.0.0.1");
+    }
 }

@@ -1,0 +1,27 @@
+name: ai-town
+
+services:
+  ai-town:
+    image: ai-town:0.6.0
+    container_name: ai-town
+    init: true
+    # 世界进程端口随机，必须用 host 网络；不要同时写 ports
+    network_mode: host
+    restart: unless-stopped
+    stop_grace_period: 60s
+    environment:
+      TOWN_BIND: "127.0.0.1"
+      TOWN_ALLOWED_HOSTS: "${TOWN_ALLOWED_HOSTS:-127.0.0.1:5174}"
+      TOWN_ADMIN_USER: "${TOWN_ADMIN_USER:-admin}"
+      TOWN_ADMIN_PASSWORD: "${TOWN_ADMIN_PASSWORD:?请复制 .env.example 为 .env 并设置 TOWN_ADMIN_PASSWORD}"
+      # 前面有回环地址的 Nginx 反代时打开，否则登录锁定按 127.0.0.1 统计
+      TOWN_TRUSTED_PROXY: "1"
+      # 世界进程只监听回环，公网只能经 manager 代理访问
+      TOWN_WORLD_BIND: "127.0.0.1"
+    volumes:
+      - /data/ai-town/data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"

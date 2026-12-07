@@ -4,7 +4,8 @@ use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
 
-const MAX_HEAD: usize = 64 * 1024;
+/// 请求头上限。HTTP 层和 /world/ 升级识别（world_proxy::peek）共用同一个上限。
+pub(crate) const MAX_HEAD: usize = 64 * 1024;
 /// 请求体上限。建镇时网页把整张生成好的地图交上来，有一两兆；与 town-map 的输入上限相同
 pub const MAX_BODY: usize = 16_000_000;
 

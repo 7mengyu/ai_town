@@ -27,15 +27,9 @@ export interface CharacterOptions {
   templates: PlayerTemplate[]
 }
 
-/** 管理服务给浏览器的世界地址在多人时带 ?player=<token>，单机没有 */
-export function isMultiplayerEndpoint(endpoint: string): boolean {
-  if (!endpoint) return false
-  try {
-    return !!new URL(endpoint).searchParams.get('player')
-  } catch {
-    return false
-  }
-}
+/** 多人判定见 endpoint.ts；这里保留原导入路径，外壳与 townApi 不用改。
+ *  带扩展名：这个文件被 node 测试直接导入，ESM 解析需要显式文件名。 */
+export { isMultiplayerEndpoint } from '../endpoint.ts'
 
 /** 能拿来新建的角色：跳过归档、加入中和已有的，按姓名再按编号固定顺序 */
 export function availableTemplates<T extends PlayerTemplate>(templates: readonly T[]): T[] {

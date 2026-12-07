@@ -80,7 +80,8 @@ fn dispatch(app: &App, req: &Request) -> Result<Response, ApiError> {
 
 /// 来源校验：本机地址始终允许；TOWN_ALLOWED_HOSTS 里的 Host 允许；`*` 允许任意 Host
 /// （只用于明确信任反向代理的部署）。不看 X-Forwarded-Host，反代保留原始 Host 即可。
-fn allowed_host(app: &App, host: &str) -> bool {
+/// /world/ 的 WebSocket 升级在 HTTP 路由之前发生，也用它校验来源。
+pub(crate) fn allowed_host(app: &App, host: &str) -> bool {
     let host = host.trim().to_ascii_lowercase();
     let name = crate::http::host_name(&host);
     if matches!(name, "127.0.0.1" | "localhost" | "::1") {
@@ -293,12 +294,7 @@ fn api(app: &App, req: &Request, rest: &str, get: bool) -> Result<Response, ApiE
                 return Err(ApiError::new(503, "应用正在退出"));
             }
             let _serial = app.town_lock(id);
-            let mut opened = app.hosts.open(
-                &app.storage,
-                id,
-                &user,
-                req.header("host").unwrap_or_default(),
-            )?;
+            let mut opened = app.hosts.open(&app.storage, id, &user)?;
             opened["canManage"] = json!(app.members.can_manage(id, &user)?);
             opened["admin"] = json!(user.admin);
             ok(opened)

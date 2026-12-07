@@ -6,7 +6,16 @@ use std::time::{Duration, Instant};
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
 
-type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
+/// 与世界进程的一条 WebSocket：短查询和长期转发共用。
+pub(crate) type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
+
+/// 连接世界做长期转发：不设读超时（短查询用的 200ms 限时会掐断空闲的代理连接），
+/// 读超时由转发循环按自己的节奏设置。
+pub(crate) fn connect_plain(endpoint: &str) -> Result<Socket, ApiError> {
+    tungstenite::connect(endpoint)
+        .map(|(socket, _)| socket)
+        .map_err(|_| ApiError::bad("无法连接世界服务"))
+}
 
 /// 连接世界；读超时设成 `tick`，到点没有消息就回到调用方检查期限。
 fn connect(endpoint: &str, tick: Duration) -> Result<Socket, ApiError> {

@@ -152,6 +152,7 @@ function browserDom(fetch, crypto = { randomUUID }, globals = {}) {
         getItem: (key) => storage.get(key),
         setItem: (key, value) => storage.set(key, value),
       },
+      location: { href: 'http://127.0.0.1:5174/' },
       console,
       crypto,
       setTimeout(callback, ms) {

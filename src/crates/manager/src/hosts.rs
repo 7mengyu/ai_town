@@ -98,21 +98,17 @@ impl Hosts {
     /// 打开小镇：已在运行就核对身份后直接返回，否则启动 host 并等它写就绪文件。
     /// 调用方把各次打开排成一个接一个（App::opening），正在启动的小镇不在 running 里，
     /// 并排着启动的话这里的名额检查拦不住；同一小镇的开关也由调用方串行。
-    /// `player_id` 是当前登录用户，用于签发玩家专属 token；`host` 是发起请求的 Host 头，
-    /// 决定返回给浏览器的世界地址用哪个主机名。
+    /// `player_id` 是当前登录用户，用于签发玩家专属 token；返回给浏览器的世界地址是
+    /// 同源相对路径，浏览器自己按当前页面拼 ws/wss（单端口网关经管理服务代理）。
     pub fn open(
         &self,
         storage: &Storage,
         id: &str,
         player: &User,
-        host: &str,
     ) -> Result<Value, ApiError> {
         let map = storage.map(id)?;
-        let existing = self
-            .is_running(id)
-            .then(|| self.running_endpoint(id))
-            .flatten();
-        if let Some((endpoint, port)) = existing {
+        let existing = self.is_running(id).then(|| self.endpoint(id)).flatten();
+        if let Some(endpoint) = existing {
             let lease = crate::token();
             if let Some(record) = self.running.lock().unwrap().get_mut(id) {
                 if record.closing.is_some() {
@@ -121,7 +117,7 @@ impl Hosts {
                 record.lease = lease.clone();
             }
             verify(&endpoint, id, &map.hash)?;
-            let front_endpoint = self.player_endpoint(id, host, port, player)?;
+            let front_endpoint = self.player_endpoint(id, player)?;
             return info(
                 storage,
                 id,
@@ -217,7 +213,7 @@ impl Hosts {
             }
             std::thread::sleep(Duration::from_millis(80));
         };
-        let front_endpoint = self.player_endpoint(id, host, port, player)?;
+        let front_endpoint = self.player_endpoint(id, player)?;
         self.running.lock().unwrap().insert(
             id.to_owned(),
             Record {
@@ -249,13 +245,9 @@ impl Hosts {
     }
 
     /// 令牌的 world_id 绑定成员所属的小镇。存档重置会更换 population.world_id，成员授权仍属于同一个镇。
-    fn player_endpoint(
-        &self,
-        id: &str,
-        host: &str,
-        port: u16,
-        player: &User,
-    ) -> Result<String, ApiError> {
+    /// 返回给浏览器的世界地址是相对路径 `/world/<小镇ID>`，实际连接经管理服务的 WebSocket 代理，
+    /// token 由世界进程继续校验签名、过期和成员关系，代理不提升权限。
+    fn player_endpoint(&self, id: &str, player: &User) -> Result<String, ApiError> {
         let expires = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|e| ApiError::bad(e.to_string()))?
@@ -269,7 +261,7 @@ impl Hosts {
             expires,
         )
         .map_err(ApiError::bad)?;
-        Ok(browser_endpoint(host, port, &token))
+        Ok(format!("/world/{id}?player={token}"))
     }
 
     /// 这次打开的凭证还是不是最新的
@@ -281,15 +273,6 @@ impl Hosts {
             .is_some_and(|r| r.lease == lease)
     }
 
-    /// 内部管理地址与世界进程端口
-    fn running_endpoint(&self, id: &str) -> Option<(String, u16)> {
-        self.running
-            .lock()
-            .unwrap()
-            .get(id)
-            .map(|r| (r.endpoint.clone(), r.port))
-    }
-
     /// 运行中世界的内部管理地址（带 session，不带玩家 token）；没在运行时为空。
     pub(crate) fn endpoint(&self, id: &str) -> Option<String> {
         self.running
@@ -297,6 +280,12 @@ impl Hosts {
             .unwrap()
             .get(id)
             .map(|r| r.endpoint.clone())
+    }
+
+    /// 运行中世界实际监听的端口：/world/ 代理的转发目标只能从这里取，客户端不能指定；
+    /// 没在运行时为空。
+    pub(crate) fn port(&self, id: &str) -> Option<u16> {
+        self.running.lock().unwrap().get(id).map(|r| r.port)
     }
 
     /// 仅「本次最终存档已确认」并且「正常退出」才算关闭成功。等待期间保留登记、stdin 和
@@ -365,19 +354,6 @@ impl Hosts {
     }
 }
 
-/// 浏览器连世界用的地址：主机名取发起请求的 Host（本机名统一成 127.0.0.1），
-/// 端口是世界进程实际监听的端口。管理服务开在局域网上时，别的设备连的是管理服务所在的主机，
-/// 而不是它自己的 127.0.0.1。
-fn browser_endpoint(host: &str, port: u16, player_token: &str) -> String {
-    let name = crate::http::host_name(host.trim());
-    let name = match name.to_ascii_lowercase().as_str() {
-        "" | "127.0.0.1" | "localhost" => "127.0.0.1".to_string(),
-        _ if name.contains(':') => format!("[{name}]"),
-        _ => name.to_string(),
-    };
-    format!("ws://{name}:{port}/?player={player_token}")
-}
-
 fn verify(endpoint: &str, id: &str, hash: &str) -> Result<(), ApiError> {
     let identity = ws::query(endpoint, None, |m| m["type"] == "world_identity")?;
     if identity["town_id"] != id || identity["map_hash"] != hash {
@@ -386,8 +362,7 @@ fn verify(endpoint: &str, id: &str, hash: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// `query` 是管理服务自己连世界的回环地址，`endpoint` 是发给浏览器的地址；
-/// 两者主机名可以不同（局域网访问时）。
+/// `query` 是管理服务自己连世界的回环地址，`endpoint` 是发给浏览器的相对世界地址。
 fn info(
     storage: &Storage,
     id: &str,

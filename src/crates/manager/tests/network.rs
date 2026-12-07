@@ -159,6 +159,10 @@ fn first_open_and_reopen_include_the_authenticated_player_nickname() {
         let (status, body) = open(&manager, &user, &host);
         assert_eq!(status, 200, "{body}");
         let endpoint = body["endpoint"].as_str().unwrap();
+        assert!(
+            endpoint.starts_with(&format!("/world/{TOWN}?player=")),
+            "世界地址应是相对路径：{endpoint}"
+        );
         let (_, token) = endpoint.split_once("?player=").expect("有玩家令牌");
         assert_eq!(
             token.split('.').nth(2),
@@ -272,7 +276,7 @@ fn allowed_hosts_ignores_spaces_empty_items_and_case() {
 }
 
 #[test]
-fn open_endpoint_uses_request_host_for_lan_players() {
+fn open_endpoint_is_relative_for_every_origin() {
     let env = [
         ("TOWN_BIND", "0.0.0.0"),
         ("TOWN_ALLOWED_HOSTS", "*"),
@@ -282,23 +286,16 @@ fn open_endpoint_uses_request_host_for_lan_players() {
     let manager = Manager::start_env_host("lan-endpoint", json!({}), &env, Some(fake_host()));
     let user = login(&manager);
 
-    // 局域网设备用局域网地址访问：世界地址也用这个主机名，浏览器才不会连到它自己的 127.0.0.1
-    let lan = format!("192.168.1.10:{}", manager.port);
-    let (status, body) = open(&manager, &user, &lan);
-    assert_eq!(status, 200, "{body}");
-    let endpoint = body["endpoint"].as_str().unwrap();
-    assert!(endpoint.starts_with("ws://192.168.1.10:"), "{endpoint}");
-    assert!(endpoint.contains("?player="), "{endpoint}");
-
-    // 本机来源仍统一用 127.0.0.1，和原来的地址一致
+    // 世界地址是相对路径：浏览器按当前页面站点拼 ws/wss，局域网和本机来源拿到同样的地址
     for host in [
+        format!("192.168.1.10:{}", manager.port),
         format!("localhost:{}", manager.port),
         format!("127.0.0.1:{}", manager.port),
     ] {
         let (status, body) = open(&manager, &user, &host);
         assert_eq!(status, 200, "{body}");
         let endpoint = body["endpoint"].as_str().unwrap();
-        assert!(endpoint.starts_with("ws://127.0.0.1:"), "{endpoint}");
+        assert!(endpoint.starts_with(&format!("/world/{TOWN}?player=")), "{endpoint}");
     }
-    close_town(&manager, &user, &lan);
+    close_town(&manager, &user, &format!("192.168.1.10:{}", manager.port));
 }

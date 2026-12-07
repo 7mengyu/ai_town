@@ -1,0 +1,19 @@
+target/
+node_modules/
+**/node_modules/
+**/dist/
+.local/
+logs/
+*.log
+
+# 密钥不进构建上下文
+config/credentials.json
+
+# 构建镜像不需要的开发与平台文件
+.git/
+.github/
+docs/
+assets/
+android/
+macos/
+windows/

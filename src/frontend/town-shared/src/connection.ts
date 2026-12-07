@@ -1,6 +1,7 @@
 import type { ClientMsg, ServerMsg } from './protocol'
 import { newId } from './ids'
 import { TownRequestError } from './townApi'
+import { resolveWorldEndpoint } from './endpoint.ts'
 
 /** 保存结果：成功与否和说明 */
 export type Receipt = (ok: boolean, message: string) => void
@@ -61,7 +62,8 @@ export function createConnection(
   identity?: { townId: string; mapHash: string; role?: string },
   reopen?: () => Promise<string>
 ) {
-  let endpoint = url
+  // 世界地址可能是管理服务返回的相对路径（单端口网关），先拼成当前站点的 ws/wss 再用
+  let endpoint = resolveWorldEndpoint(url, location.href)
   let ws: WebSocket | null = null
   let hadClose = false
   let online = false
@@ -121,7 +123,7 @@ export function createConnection(
     }
     events.reopening?.()
     reopen()
-      .then((next) => (endpoint = next))
+      .then((next) => (endpoint = resolveWorldEndpoint(next, location.href)))
       .then(
         () => (reconnectTimer = setTimeout(connect, 1000)),
         (error) => {
