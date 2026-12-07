@@ -1,12 +1,12 @@
 // 连接模型的弹层：选一个模型服务、填密钥，测试连通后保存。首页的「设定」和提示卡、小镇里写世界观时
 // 和点「开始」时都用它；首页经管理服务的 /api/towns/models，小镇里经世界连接，由 transport 决定。
 // 手机上从底部升起，电脑上居中。它是模态对话框，从别的对话框里打开也盖在最上面。
-// 有默认模型的服务可以直接连；要手填模型名、地址的服务进小镇后在「设定 · 模型服务」里配。
+// 暂时只开放 DeepSeek：读取可用模型列表后手动选择，再测试与保存。
 import type { ActiveModelChoice, ProviderConfig, ProviderView } from '../protocol'
 import {
   PRESETS,
+  CONFIGURABLE_PROVIDERS,
   localEndpoint,
-  providerModel,
   providerRow,
   type ProviderPreset,
 } from '../providers'
@@ -15,17 +15,10 @@ import { button, el } from '../dom'
 import { errorText } from '../format'
 import { isTouch, onBack } from '../platform'
 import './connect.css'
+import { createModelPicker } from './modelList'
 
-/** 填个密钥就能用的服务（有默认模型），前四个先列出来，其余点「更多」 */
-export const QUICK = [
-  'deepseek',
-  'kimi',
-  'zhipu-glm',
-  'minimax',
-  'alibaba-bailian',
-  'xiaomi-mimo',
-  'volcengine-ark',
-]
+/** 当前开放配置的在线服务。 */
+export const QUICK = CONFIGURABLE_PROVIDERS
 const FIRST = 4
 /** 申请密钥的地方：只给到平台首页，路径变了也打得开 */
 export const SIGN_UP: Record<string, string> = {
@@ -105,7 +98,14 @@ export type ConnectResult = 'connected' | 'skipped' | 'cancelled'
 
 export function connectModel(
   t: ModelTransport,
-  o: { title: string; text: string; dismiss: string; confirm: string; provider?: string }
+  o: {
+    title: string
+    text: string
+    dismiss: string
+    confirm: string
+    provider?: string
+    onRequestError?: (message: string) => void
+  }
 ): Promise<ConnectResult> {
   return new Promise((resolve) => {
     const presets = QUICK.map((id) => PRESETS.find((p) => p.id === id)).filter(
@@ -127,6 +127,10 @@ export function connectModel(
     key.spellcheck = false
     key.setAttribute('autocapitalize', 'off')
     const keyName = el('span')
+    const picker = createModelPicker()
+    const modelField = el('div', '', 'mc-field')
+    modelField.append(el('span', '可用模型'), picker.el)
+    key.addEventListener('input', () => updateModels(false))
     const field = el('label', '', 'mc-field')
     field.append(keyName, key)
     const status = el('p', '', 'mc-status')
@@ -147,6 +151,7 @@ export function connectModel(
       el('p', o.text, 'mc-text'),
       grid,
       field,
+      modelField,
       status,
       help,
       foot
@@ -154,6 +159,20 @@ export function connectModel(
     dialog.append(body)
 
     const configured = () => t.config()?.providers.find((p) => p.id === preset.id)
+    function updateModels(autoLoad: boolean) {
+      const existing = configured()
+      const active = t.config()?.active
+      picker.set(
+        {
+          id: preset.id,
+          name: existing?.name ?? preset.name,
+          base_url: existing?.base_url || preset.baseUrl,
+        },
+        existing?.model || (active?.provider === preset.id ? active.model : ''),
+        key.value.trim(),
+        autoLoad
+      )
+    }
     function render() {
       const shown = more ? presets : presets.slice(0, FIRST)
       grid.replaceChildren(
@@ -164,19 +183,21 @@ export function connectModel(
               preset = p
               state = 'idle'
               key.value = ''
+              updateModels(!!configured()?.key_mask)
               render()
             },
             'mc-provider' + (p === preset ? ' on' : '')
           )
           const name = el('b', p.name)
+          b.disabled = state === 'testing'
           if (p.id === 'deepseek') name.append(el('span', '推荐', 'ui-chip ok'))
           const saved = t.config()?.providers.find((c) => c.id === p.id)?.key_mask
-          b.append(name, el('small', saved ? '已连接' : p.defaultModel))
+          b.append(name, el('small', saved ? '已连接' : '获取可用模型后选择'))
           b.setAttribute('aria-pressed', String(p === preset))
           return b
         })
       )
-      if (!more) {
+      if (!more && presets.length > FIRST) {
         const rest = presets.slice(FIRST).map((p) => p.name)
         grid.append(
           button(
@@ -201,10 +222,12 @@ export function connectModel(
             : ''
       )
       confirm.disabled = dismiss.disabled = state === 'testing'
+      key.disabled = state === 'testing'
+      picker.lock(state === 'testing')
       confirm.textContent = state === 'testing' ? '正在连接…' : o.confirm
     }
 
-    // 先测通再存：服务、密钥一起写进配置；还没有建镇用的模型时顺便用它
+    // 模型必须由玩家从服务返回的目录中选择，再测试并保存。
     async function connect() {
       const config = t.config()
       const existing = configured()
@@ -216,13 +239,19 @@ export function connectModel(
         key.focus()
         return
       }
+      if (!picker.value) {
+        state = 'error'
+        message = '先获取可用模型列表，再选择模型'
+        render()
+        return
+      }
       const provider: ProviderConfig = {
         id: preset.id,
         name: existing?.name ?? preset.name,
         base_url: existing?.base_url || preset.baseUrl,
-        ...(existing?.model ? { model: existing.model } : {}),
+        model: picker.value,
       }
-      const model = providerModel(preset.id, existing, config?.active)
+      const model = picker.value
       state = 'testing'
       render()
       try {
@@ -238,9 +267,10 @@ export function connectModel(
         })
         finish('connected')
       } catch (error) {
-        state = 'error'
+        state = o.onRequestError ? 'idle' : 'error'
         message = errorText(error)
         render()
+        o.onRequestError?.(message)
       }
     }
 
@@ -263,6 +293,7 @@ export function connectModel(
     dialog.addEventListener('click', (event) => {
       if (event.target === dialog) finish('cancelled')
     })
+    updateModels(!!configured()?.key_mask)
     render()
     document.body.append(dialog)
     dialog.showModal()

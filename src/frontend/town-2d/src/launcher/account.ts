@@ -5,6 +5,7 @@ import { errorText } from 'town-shared/format'
 import { pixelIcon } from 'town-shared/game/pixel'
 import { createAdminConsole } from './admin'
 import { request } from './api'
+import { showOperationFeedback } from './operationFeedback'
 import './account.css'
 
 export interface Account {
@@ -91,21 +92,18 @@ export async function installAccount(callbacks: Callbacks): Promise<void> {
   joinInput.autocomplete = 'one-time-code'
   joinInput.placeholder = '向房主或管理员要一个邀请码'
   joinField.append(joinInput)
-  const joinError = el('p', '', 'login-error')
-  joinError.setAttribute('role', 'alert')
   const joinActions = el('div', '', 'join-actions')
   const joinSubmit = el('button', '加入', 'login-submit')
   joinSubmit.type = 'submit'
   const joinCancel = button('取消', () => joinDialog.close(), 'join-cancel')
   joinActions.append(joinCancel, joinSubmit)
-  joinForm.append(joinTitle, joinField, joinError, joinActions)
+  joinForm.append(joinTitle, joinField, joinActions)
   joinDialog.append(joinForm)
   document.body.append(joinDialog)
   joinForm.onsubmit = (event) => {
     event.preventDefault()
     if (!account || joinSubmit.disabled) return
     joinSubmit.disabled = true
-    joinError.textContent = ''
     request<{ world_id: string }>('/api/worlds/join', {
       method: 'POST',
       body: { code: joinInput.value.trim() },
@@ -114,13 +112,13 @@ export async function installAccount(callbacks: Callbacks): Promise<void> {
         joinDialog.close()
         joinInput.value = ''
         await callbacks.refresh(account!, result.world_id)
+        showOperationFeedback('已加入世界')
       })
-      .catch((error) => (joinError.textContent = errorText(error)))
+      .catch((error) => showOperationFeedback(errorText(error), 'error'))
       .finally(() => (joinSubmit.disabled = false))
   }
 
   function openJoin() {
-    joinError.textContent = ''
     if (!joinDialog.open) joinDialog.showModal()
     joinInput.focus()
   }

@@ -210,3 +210,35 @@ pub fn check(app: &Application, body: &Value) -> Result<Value, HostError> {
         "latency_ms": outcome.latency_ms,
     }))
 }
+
+/// 读取模型服务的实时目录。密钥可来自本次表单，留空时沿用服务器已存凭据。
+/// 此操作不修改配置，也不替玩家选定建镇模型。
+pub fn list(app: &Application, body: &Value) -> Result<Value, HostError> {
+    #[derive(Deserialize)]
+    struct Request {
+        provider: ProviderConfigMsg,
+        api_key: Option<String>,
+    }
+    let request: Request = parse(body)?;
+    if request.provider.id != "deepseek" {
+        return Err(HostError::Rejected("暂时只支持配置 DeepSeek".into()));
+    }
+    if request.provider.base_url.trim().is_empty() {
+        return Err(HostError::Rejected("请先配置 DeepSeek 服务地址".into()));
+    }
+    let saved = config::load_credentials(&app.credentials_path)?;
+    let api_key = request
+        .api_key
+        .filter(|key| !key.is_empty())
+        .or_else(|| saved.get(&request.provider.id).cloned())
+        .ok_or_else(|| HostError::Rejected("请先填写 DeepSeek 密钥".into()))?;
+    let target = llm::LlmTarget {
+        provider: request.provider.id,
+        base_url: request.provider.base_url,
+        api_key: Some(api_key),
+        ..Default::default()
+    };
+    let models = llm::list_models(&target)
+        .map_err(|error| HostError::Rejected(format!("获取模型列表失败：{error}")))?;
+    Ok(json!({ "models": models }))
+}

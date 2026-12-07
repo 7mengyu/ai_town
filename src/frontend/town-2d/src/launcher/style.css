@@ -147,6 +147,14 @@ body:has(.map-launcher) {
 .launcher-corner > * {
   pointer-events: auto;
 }
+.launcher-music {
+  display: flex;
+  min-width: 0;
+}
+.launcher-music:has(.music-entry:not([hidden])) #launcher-music-toggle {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
 .preview-scenic:disabled {
   opacity: 0.6;
 }

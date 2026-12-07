@@ -113,9 +113,6 @@ pub(crate) fn error_msg(message: String) -> ServerMsg {
     }
 }
 
-/// 多人联机里玩家连接直接改角色库或新建居民时的说明。
-const PLAYER_LIBRARY_MESSAGE: &str = "多人联机里请用角色选择新建角色，角色库由管理员在管理后台维护";
-
 impl Runtime {
     /// 执行一条来自 `connection` 的命令：回执、查询结果与错误只发给它，状态变化广播给所有连接。
     pub(crate) fn command(
@@ -231,9 +228,7 @@ impl Runtime {
             ClientMsg::JoinResident { .. }
             | ClientMsg::SaveResidentTemplate { .. }
             | ClientMsg::GenerateResidentTemplate { .. }
-            | ClientMsg::ArchiveResidentTemplate { .. } => {
-                return Some(self.rejection(msg, PLAYER_LIBRARY_MESSAGE))
-            }
+            | ClientMsg::ArchiveResidentTemplate { .. } => true,
             ClientMsg::CreatePlayerCharacter { .. } => {
                 return Some(self.rejection(msg, "只有管理服务可以新建角色"))
             }

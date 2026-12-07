@@ -39,6 +39,7 @@ export function createMusicPlayer(
 ) {
   const abort = new AbortController()
   const { signal } = abort
+  const home = options.placement === 'home'
   const trigger = button('', () => (panel.hidden ? open() : close()), 'music-entry')
   trigger.dataset.placement = options.placement
   trigger.setAttribute('data-music-control', '')
@@ -46,8 +47,8 @@ export function createMusicPlayer(
   trigger.setAttribute('aria-haspopup', 'dialog')
   trigger.setAttribute('aria-expanded', 'false')
   const entryText = el('span', '', 'music-entry-title')
-  const compactText = el('span', '音乐', 'music-entry-short')
-  trigger.append(pixelIcon('note'), entryText, compactText)
+  if (home) trigger.append(entryText)
+  else trigger.append(pixelIcon('note'), entryText, el('span', '音乐', 'music-entry-short'))
   const panel = el('section', '', 'music-player')
   panel.id = `music-player-${options.placement}`
   panel.hidden = true
@@ -160,7 +161,8 @@ export function createMusicPlayer(
   )
   window.addEventListener('resize', place, { signal })
   const render = (state: MusicState) => {
-    const currentTitle = state.track?.title ?? '等待音乐播放'
+    const track = home && state.blocked ? null : state.track
+    const currentTitle = track?.title ?? '等待音乐播放'
     const note = !state.enabled
       ? '音乐已关闭'
       : state.blocked
@@ -168,8 +170,21 @@ export function createMusicPlayer(
         : state.loading
           ? '正在载入音乐…'
           : state.error || (state.track ? '正在播放' : '等待音乐播放')
-    entryText.textContent = state.enabled && state.track ? currentTitle : note
-    trigger.title = `${note}${state.track ? `：${currentTitle}` : ''} · 打开音乐播放器`
+    if (home) {
+      trigger.hidden = !state.enabled
+      if (trigger.hidden) close(false)
+    }
+    const entryStatus = !home
+      ? note
+      : state.blocked
+        ? '播放受限'
+        : state.loading
+          ? '载入中…'
+          : state.error
+            ? '播放失败'
+            : note
+    entryText.textContent = trigger.hidden ? '' : state.enabled && track ? currentTitle : entryStatus
+    trigger.title = `${note}${track ? `：${currentTitle}` : ''} · 打开音乐播放器`
     trigger.setAttribute('aria-label', trigger.title)
     trigger.classList.toggle('music-off', !state.enabled)
     title.textContent = currentTitle
@@ -187,6 +202,7 @@ export function createMusicPlayer(
     if (document.activeElement !== select)
       select.value = state.selectedTrack?.id ?? state.track?.id ?? ''
     volume.sync(state.volume)
+    if (home && !panel.hidden) place()
   }
   const unsubscribe = music.subscribe(render)
   render(music.state())

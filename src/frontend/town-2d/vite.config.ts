@@ -22,8 +22,8 @@ export default defineConfig({
       },
     },
   ],
-  server: { port: 5174, host: '127.0.0.1', strictPort: true, proxy },
-  preview: { port: 5174, host: '127.0.0.1', strictPort: true, proxy },
+  server: { port: 5174, host: '0.0.0.0', strictPort: true, proxy },
+  preview: { port: 5174, host: '0.0.0.0', strictPort: true, proxy },
   build: {
     rollupOptions: {
       input: { index: 'index.html', game: 'game.html', login: 'login.html' },

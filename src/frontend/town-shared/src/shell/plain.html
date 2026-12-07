@@ -24,6 +24,20 @@
       >
         <i data-pixel="scroll"></i><span>世界观</span>
       </button>
+      <button
+        id="open-resident-management"
+        class="hud-button"
+        type="button"
+        aria-controls="residents-view"
+        title="管理镇上的居民，邀请或新建角色"
+        hidden
+      >
+        <i data-pixel="people"></i><span>角色管理</span>
+      </button>
+      <button id="back-to-maps" class="hud-button" type="button" title="保存这一局，回到选择小镇">
+        <i data-pixel="door"></i>
+        <span class="hud-back-label"><b>选择小镇</b><small>保存后离开</small></span>
+      </button>
     </div>
     <!-- 有事才出现：断线、全镇暂停的原因、等模型、测试模式、化身在场 -->
     <div class="hud-flags" id="hud-flags">
@@ -43,7 +57,7 @@
     aria-haspopup="dialog"
     aria-expanded="false"
     aria-controls="game-menu"
-    title="菜单：居民、设定、消耗、帮助、选择小镇（Esc）"
+    title="菜单：居民、设定、消耗、帮助（Esc）"
   >
     <i data-pixel="bars"></i><span>菜单</span>
   </button>
@@ -180,10 +194,6 @@
       <button type="button" id="open-help" title="开局向导、新手提示和按键说明">
         <span class="menu-slot"><i data-pixel="help"></i></span><b>帮助</b
         ><small class="desk-note">向导 · 按键</small><small class="phone-note">向导 · 提示</small>
-      </button>
-      <button type="button" id="back-to-maps" title="保存这一局，回到选择小镇">
-        <span class="menu-slot"><i data-pixel="door"></i></span><b>选择小镇</b
-        ><small>保存后离开</small>
       </button>
     </div>
     <div class="game-menu-help" id="game-menu-help" hidden></div>

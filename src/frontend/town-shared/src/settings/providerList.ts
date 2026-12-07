@@ -1,5 +1,11 @@
 import type { ActiveModelChoice, ProviderView, ServerMsg } from '../protocol'
-import { BUILTIN, PRESETS, needsKey, type ProviderPreset } from '../providers'
+import {
+  BUILTIN,
+  PRESETS,
+  CONFIGURABLE_PROVIDERS,
+  needsKey,
+  type ProviderPreset,
+} from '../providers'
 import type { SettingsPage } from '../settingsCenter'
 import { button, el, statusLine } from '../dom'
 import { createProviderForm, type ProviderForm } from './provider'
@@ -49,7 +55,7 @@ export function createProviderListPage(deps: ProviderListDeps) {
     el('h2', '模型服务'),
     el(
       'p',
-      '填好服务地址和密钥的服务，才能在「默认模型」和角色卡的「模型」里选。保存后所有村民都能用。',
+      '暂时只支持配置 DeepSeek。填好服务地址和密钥后，获取可用模型列表再选择。保存后所有村民都能用。',
       'hint'
     )
   )
@@ -63,23 +69,25 @@ export function createProviderListPage(deps: ProviderListDeps) {
   let showAll = false
   const open = new Set<string>()
 
-  const rows = PRESETS.filter((preset) => preset.id !== BUILTIN).map((preset) => {
-    const form = createProviderForm(preset, deps)
-    const row = el('div', '', 'prov-row')
-    const name = el('b', preset.name, 'prov-name')
-    const state = el('span', '', 'prov-state')
-    const users = el('span', '', 'prov-users')
-    const toggle = button(
-      '填写',
-      () => {
-        if (!open.delete(preset.id)) open.add(preset.id)
-        render()
-      },
-      'prov-toggle'
-    )
-    row.append(name, state, users, toggle)
-    return { preset, form, row, state, users, toggle }
-  })
+  const rows = PRESETS.filter((preset) => CONFIGURABLE_PROVIDERS.includes(preset.id)).map(
+    (preset) => {
+      const form = createProviderForm(preset, deps)
+      const row = el('div', '', 'prov-row')
+      const name = el('b', preset.name, 'prov-name')
+      const state = el('span', '', 'prov-state')
+      const users = el('span', '', 'prov-users')
+      const toggle = button(
+        '填写',
+        () => {
+          if (!open.delete(preset.id)) open.add(preset.id)
+          render()
+        },
+        'prov-toggle'
+      )
+      row.append(name, state, users, toggle)
+      return { preset, form, row, state, users, toggle }
+    }
+  )
   const more = el('div', '', 'prov-row prov-more')
   const moreText = el('span', '', 'prov-more-text')
   const moreBtn = button(
@@ -180,7 +188,7 @@ export function createProviderListPage(deps: ProviderListDeps) {
       nodes.push(r.row)
       if (expanded) nodes.push(r.form.el)
     }
-    if (!all) {
+    if (!all && rows.length > COMMON) {
       const rest = rows.slice(COMMON).map((r) => r.preset.name)
       moreText.textContent = `还有 ${rest.length} 个：${rest.join('、')}`
       nodes.push(more)

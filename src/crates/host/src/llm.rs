@@ -71,7 +71,44 @@ pub fn post_completion(
     if let Some(k) = &t.api_key {
         req = req.set("Authorization", &format!("Bearer {k}"));
     }
-    let resp = match req.send_string(&body.to_string()) {
+    read_response(req.send_string(&body.to_string()), t)
+}
+
+/// 从服务的真实目录读取模型，候选不能由预置名称补齐。
+pub fn list_models(t: &LlmTarget) -> Result<Vec<String>, ModelError> {
+    let url = format!("{}/models", t.base_url.trim_end_matches('/'));
+    let mut request = ureq::get(&url).timeout(Duration::from_secs(30));
+    if let Some(key) = &t.api_key {
+        request = request.set("Authorization", &format!("Bearer {key}"));
+    }
+    let response = read_response(request.call(), t)?;
+    #[derive(serde::Deserialize)]
+    struct Model {
+        id: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct List {
+        data: Vec<Model>,
+    }
+    let list: List = serde_json::from_value(response)
+        .map_err(|_| ModelError::Reply("模型列表格式无效".into()))?;
+    let mut models = Vec::new();
+    for model in list.data {
+        if !model.id.trim().is_empty() && !models.contains(&model.id) {
+            models.push(model.id);
+        }
+    }
+    if models.is_empty() {
+        return Err(ModelError::Reply("模型服务没有返回可用模型".into()));
+    }
+    Ok(models)
+}
+
+fn read_response(
+    response: Result<ureq::Response, ureq::Error>,
+    t: &LlmTarget,
+) -> Result<serde_json::Value, ModelError> {
+    let resp = match response {
         Ok(r) => r,
         Err(ureq::Error::Status(code, r)) => {
             let mut detail = String::new();

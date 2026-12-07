@@ -144,7 +144,10 @@ fn require_manager(app: &App, req: &Request, id: &str) -> Result<(), ApiError> {
 fn api(app: &App, req: &Request, rest: &str, get: bool) -> Result<Response, ApiError> {
     let ok = |value: Value| Ok(Response::json(200, &value));
     // 服务器统一一套模型密钥（spec 4.9）：模型设置与内置模型的任何请求都只允许管理员
-    if matches!(rest, "/models" | "/models/test" | "/builtin-model") {
+    if matches!(
+        rest,
+        "/models" | "/models/test" | "/models/list" | "/builtin-model"
+    ) {
         require_admin(app, req)?;
     }
     match (get, rest) {
@@ -240,6 +243,10 @@ fn api(app: &App, req: &Request, rest: &str, get: bool) -> Result<Response, ApiE
         (false, "/models/test") => {
             let app = crate::creation::load_app(&app.config)?;
             return ok(host::models::check(&app, &body(req)?)?);
+        }
+        (false, "/models/list") => {
+            let app = crate::creation::load_app(&app.config)?;
+            return ok(host::models::list(&app, &body(req)?)?);
         }
         // 内置模型的状态、看有没有新版本、下载暂停删除（host::builtin_store）
         (true, "/builtin-model") => {

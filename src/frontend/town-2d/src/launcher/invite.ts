@@ -4,6 +4,7 @@ import { button, el } from 'town-shared/dom'
 import { errorText } from 'town-shared/format'
 import type { MapEntry } from 'town-shared/mapDocument'
 import { request } from './api'
+import { showOperationFeedback } from './operationFeedback'
 import './account.css'
 
 export function createInvitePanel() {
@@ -28,22 +29,18 @@ export function createInvitePanel() {
 
   let town: MapEntry | undefined
 
-  function setStatus(text: string, bad = false) {
-    status.textContent = text
-    status.classList.toggle('is-bad', bad)
-  }
-
   async function load() {
     if (!town) return
-    setStatus('正在取邀请码…')
+    status.textContent = '正在取邀请码…'
     try {
       const { code: value } = await request<{ code: string }>(
         `/api/towns/${encodeURIComponent(town.id)}/invite`
       )
       code.textContent = value
-      setStatus('')
     } catch (error) {
-      setStatus(errorText(error), true)
+      showOperationFeedback(errorText(error), 'error')
+    } finally {
+      status.textContent = ''
     }
   }
 
@@ -51,17 +48,18 @@ export function createInvitePanel() {
     if (!town || reset.disabled) return
     if (!window.confirm(`重置“${town.name}”的邀请码？旧邀请码会立刻失效。`)) return
     reset.disabled = true
-    setStatus('正在重置…')
+    status.textContent = '正在重置…'
     try {
       const { code: value } = await request<{ code: string }>(
         `/api/towns/${encodeURIComponent(town.id)}/invite/reset`,
         { method: 'POST', body: {} }
       )
       code.textContent = value
-      setStatus('邀请码已重置，旧邀请码已经失效')
+      showOperationFeedback('邀请码已重置，旧邀请码已经失效')
     } catch (error) {
-      setStatus(errorText(error), true)
+      showOperationFeedback(errorText(error), 'error')
     } finally {
+      status.textContent = ''
       reset.disabled = false
     }
   }
@@ -70,7 +68,6 @@ export function createInvitePanel() {
     open(next: MapEntry) {
       town = next
       code.textContent = ''
-      setStatus('')
       who.textContent = `“${next.name}”的邀请码，发给想加入的玩家。`
       if (!dialog.open) dialog.showModal()
       void load()

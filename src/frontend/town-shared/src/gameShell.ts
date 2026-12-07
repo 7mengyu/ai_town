@@ -197,7 +197,7 @@ export function startGameShell(
     tips.reset()
     tips.start()
   }
-  // 右上角「菜单」（手机在底部入口里）：世界观、居民、设定、消耗、帮助、选择小镇和声音
+  // 右上角「菜单」（手机在底部入口里）：世界观、居民、设定、消耗、帮助和声音
   const menu = createGameMenu({
     openTown: panels.town.open,
     openResidents: panels.open.residents,

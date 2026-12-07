@@ -5,7 +5,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::net::TcpStream;
-use tungstenite::WebSocket;
+use tungstenite::{Message, WebSocket};
 
 const KEY: &str = "test-key";
 
@@ -154,7 +154,7 @@ fn player_direct_creates_and_library_changes_are_rejected() {
         joined["message"]
             .as_str()
             .unwrap_or_default()
-            .contains("角色库"),
+            .contains("管理员"),
         "{joined}"
     );
     let saved = reply(
@@ -169,6 +169,98 @@ fn player_direct_creates_and_library_changes_are_rejected() {
         "template_generated",
     );
     assert_eq!(generated["ok"], false, "{generated}");
+    town.shutdown();
+}
+
+#[test]
+fn admin_adds_ai_residents_after_creating_a_personal_character_and_loses_access_when_demoted() {
+    let mut town = multiplayer_town();
+    let model = json!({"provider":"fixture","model":"selected-model"});
+    town.write("config/providers.json", json!({"active":model,"providers":[{
+        "id":"fixture","name":"测试模型","base_url":"http://127.0.0.1:1","model":"selected-model"
+    }]}));
+    town.write(
+        "users.json",
+        json!({"users":[
+            {"id":"player-admin","admin":true,"disabled":false},
+            {"id":"player-beta","admin":false,"disabled":false}
+        ]}),
+    );
+    town.write(
+        "towns/test-town/members.json",
+        json!({"owner":"player-beta",
+            "members":[{"user":"player-admin"},{"user":"player-beta"}]
+        }),
+    );
+    let mut trusted = town.start();
+    let tpl = template(&mut trusted, "tpl_a");
+    let world = world_id(&mut trusted);
+    let personal = create(&mut trusted, &tpl, &world, None, "player-admin");
+    assert_eq!(personal["ok"], true, "{personal}");
+    let mut admin = connect_player(&trusted, KEY, "player-admin");
+    let mut owner = connect_player(&trusted, KEY, "player-beta");
+    let denied = join(&mut owner, "tpl_b", None);
+    assert_eq!(denied["ok"], false, "{denied}");
+    assert!(denied["message"].as_str().unwrap().contains("管理员"));
+    for id in ["tpl_b", "tpl_c"] {
+        let joined = join_as(&mut admin, id, None, Some(model.clone()));
+        assert_eq!(joined["ok"], true, "{joined}");
+    }
+    let population = reply(&mut admin, json!({"type":"get_population"}), "population");
+    let residents = population["population"]["residents"].as_array().unwrap();
+    assert_eq!(residents.len(), 3);
+    assert!(residents.iter().any(|r| r["id"] == personal["resident_id"]));
+    assert!(residents
+        .iter()
+        .filter(|r| r["id"] != personal["resident_id"])
+        .all(|r| r["model"] == model));
+
+    let saved = json!({"type":"save_resident_template","request_id":"custom",
+        "fields":{ "name":"新居民", "intro":"管理员新建" }});
+    assert_eq!(
+        reply(&mut owner, saved.clone(), "template_saved")["ok"],
+        false
+    );
+    assert_eq!(
+        reply(&mut admin, saved.clone(), "template_saved")["ok"],
+        true
+    );
+    let before = reply(
+        &mut trusted,
+        json!({"type":"get_resident_library","filter":{}}),
+        "resident_library",
+    )["templates"]
+        .clone();
+    // 已连接的管理员降级后，下一次命令按服务端当前身份重新校验。
+    town.write(
+        "users.json",
+        json!({"users":[
+            {"id":"player-admin","admin":false,"disabled":false},
+            {"id":"player-beta","admin":false,"disabled":false}
+        ]}),
+    );
+    // 网络层也会因角色变化断开旧连接；无论先拒绝还是先断开，都不能继续管理。
+    if admin.send(Message::Text(saved.to_string())).is_ok() {
+        while let Ok(message) = admin.read() {
+            if let Message::Text(text) = message {
+                let message: Value = serde_json::from_str(&text).unwrap();
+                if message["type"] == "template_saved" {
+                    assert_eq!(message["ok"], false, "{message}");
+                    break;
+                }
+            }
+        }
+    }
+    let mut demoted = connect_player(&trusted, KEY, "player-admin");
+    assert_eq!(reply(&mut demoted, saved, "template_saved")["ok"], false);
+    assert_eq!(
+        reply(
+            &mut trusted,
+            json!({"type":"get_resident_library","filter":{}}),
+            "resident_library"
+        )["templates"],
+        before
+    );
     town.shutdown();
 }
 

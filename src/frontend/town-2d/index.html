@@ -46,10 +46,12 @@
           >
             <i data-pixel="sun"></i><span>赏景</span>
           </button>
-          <!-- 「设定」由 launcher/settings.ts 放在这两个钮中间 -->
-          <button id="launcher-music-toggle" class="hud-button" type="button" aria-pressed="true">
-            <i data-pixel="note"></i><span>音乐</span><i class="toggle-state">开</i>
-          </button>
+          <!-- 「设定」由 launcher/settings.ts 放在音乐控件前面 -->
+          <div class="launcher-music">
+            <button id="launcher-music-toggle" class="hud-button" type="button" aria-pressed="true">
+              <i data-pixel="note"></i><span>音乐</span><i class="toggle-state">开</i>
+            </button>
+          </div>
         </div>
       </header>
       <!-- 品牌下面：还没连模型时的提示卡（launcher/settings.ts）、第一次来的一句话说明 -->

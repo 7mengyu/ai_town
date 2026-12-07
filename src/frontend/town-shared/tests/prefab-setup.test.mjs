@@ -331,6 +331,199 @@ test('重连时保留临时重试和合法续签，访问撤销后给出明确�
   }
 })
 
+test('角色列表读取失败后可在原页重试并完成建角，不把请求失败当成空角色库', async () => {
+  const template = {
+    template_id: 'tpl_retry',
+    version: 1,
+    name: '小满',
+    intro: '小镇的新居民。',
+    tags: [],
+    appearance: { marker: 'dot', color: '#b4691e' },
+  }
+  const binding = {
+    resident_id: 'retry-resident',
+    template_id: template.template_id,
+    name: template.name,
+    created_at: 1,
+  }
+  let reads = 0
+  let controlled = null
+  const { body, document, load } = browserDom(async (_url, request) => {
+    if (request.method === 'POST') return Response.json({ binding })
+    if (++reads === 1) return Response.json({ error: '世界服务没有及时回应' }, { status: 502 })
+    return Response.json({ binding: null, templates: [template] })
+  })
+  for (const id of ['obs-view', 'characters-view', 'characters-page', 'characters-back']) {
+    const element = document.createElement(id === 'characters-back' ? 'button' : 'div')
+    element.id = id
+    body.append(element)
+  }
+  const page = document.getElementById('characters-page')
+  const characters = load('characters/panel.ts').initCharactersPanel({
+    town: 'test-town',
+    avatar: {
+      resident: () => controlled,
+      async possess(id) {
+        controlled = id
+        return true
+      },
+    },
+  })
+  const findButton = (text) => page.querySelectorAll('button').find((b) => b.textContent === text)
+  characters.open()
+  await until(
+    () => page.querySelectorAll('p').some((p) => p.textContent.includes('世界服务没有及时回应')),
+    () => '应显示读取错误'
+  )
+  assert.ok(findButton('重试'), '读取失败后应可直接重试')
+  assert.ok(!page.querySelectorAll('p').some((p) => p.textContent.includes('请联系管理员添加')))
+  findButton('重试').onclick()
+  await until(
+    () => findButton('新建角色'),
+    () => '重试后应列出可用角色'
+  )
+  findButton('新建角色').onclick()
+  await until(
+    () => !characters.isOpen(),
+    () => '建角接管成功后应回到地图'
+  )
+  assert.equal(controlled, 'retry-resident')
+  assert.equal(document.getElementById('obs-view').hidden, false)
+})
+
+test('个人角色页仍可交还与收回自己的角色', async () => {
+  const binding = {
+    resident_id: 'own-resident',
+    template_id: 'tpl_own',
+    name: '自己的角色',
+    created_at: 1,
+  }
+  const { body, document, load } = browserDom(async () => Response.json({ binding, templates: [] }))
+  for (const id of ['obs-view', 'characters-view', 'characters-page', 'characters-back']) {
+    const element = document.createElement(id === 'characters-back' ? 'button' : 'div')
+    element.id = id
+    body.append(element)
+  }
+  let controlled = true
+  const characters = load('characters/panel.ts').initCharactersPanel({
+    town: 'test-town',
+    avatar: {
+      resident: () => (controlled ? binding.resident_id : null),
+      async release() {
+        controlled = false
+        return true
+      },
+      async possess(id) {
+        assert.equal(id, binding.resident_id)
+        controlled = true
+        return true
+      },
+    },
+  })
+  characters.open()
+  const page = document.getElementById('characters-page')
+  const control = (label) => page.querySelectorAll('button').find((b) => b.textContent === label)
+  await until(
+    () => control('交还 AI'),
+    () => '应能交还自己的角色'
+  )
+  control('交还 AI').onclick()
+  await until(
+    () => control('收回角色'),
+    () => '交还后应能收回'
+  )
+  assert.equal(controlled, false)
+  control('收回角色').onclick()
+  await until(
+    () => control('交还 AI'),
+    () => '收回后应继续控制同一个角色'
+  )
+  assert.equal(controlled, true)
+  assert.equal(page.querySelector('h2').textContent, '你的角色：自己的角色')
+  characters.close()
+})
+
+test('居民管理连续邀请多人时沿用当前选择的模型', async () => {
+  const { body, document, load, timers } = browserDom()
+  for (const id of [
+    'obs-view',
+    'residents-view',
+    'residents-page',
+    'residents-back',
+    'residents-title',
+    'residents-tabs',
+    'residents-clock',
+  ]) {
+    const element = document.createElement('div')
+    element.id = id
+    body.append(element)
+  }
+  const sent = []
+  let joined
+  const residents = load('residents.ts').initResidentsPage({
+    game: false,
+    send(message) {
+      sent.push(plain(message))
+      setImmediate(() => {
+        if (message.type === 'preview_resident_join')
+          residents.handleMsg({
+            type: 'join_preview',
+            preview: {
+              ok: true,
+              template_id: message.template_id,
+              template_version: 1,
+              name: message.template_id,
+              home: null,
+            },
+          })
+        if (message.type === 'join_resident')
+          residents.handleMsg({
+            type: 'resident_joined',
+            outcome: {
+              ok: true,
+              op_id: message.op_id,
+              resident_id: message.template_id,
+              name: message.name,
+              message: '已入住',
+            },
+          })
+      })
+    },
+    modelOptions: () => [
+      { provider: 'local', model: 'active-model', name: '本地模型' },
+      { provider: 'local', model: 'chosen-model', name: '本地模型' },
+    ],
+    onJoined: (list) => {
+      joined = plain(list)
+    },
+    onLibrary() {},
+  })
+  residents.handleMsg({
+    type: 'population',
+    population: {
+      world_id: 'world',
+      revision: 0,
+      residents: [],
+      homes: [],
+      entry_name: '入口',
+    },
+  })
+  residents.setJoinModel({ provider: 'local', model: 'chosen-model' })
+  try {
+    await residents.invite(['tpl_one', 'tpl_two'])
+    assert.equal(joined.length, 2)
+    assert.deepEqual(
+      sent.filter((m) => m.type === 'join_resident').map((m) => m.model),
+      [
+        { provider: 'local', model: 'chosen-model' },
+        { provider: 'local', model: 'chosen-model' },
+      ]
+    )
+  } finally {
+    for (const timer of timers) clearTimeout(timer)
+  }
+})
+
 async function checkLatePossession(reopen) {
   const template = {
     template_id: 'tpl_mobile',

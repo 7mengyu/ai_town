@@ -329,6 +329,7 @@
 }
 .admin-actions button,
 .admin-reset button,
+.admin-create button,
 .admin-section > button {
   min-height: 30px;
   padding: 0 10px;
@@ -340,6 +341,7 @@
 }
 .admin-actions button:hover,
 .admin-reset button:hover,
+.admin-create button:hover,
 .admin-section > button:hover {
   background: var(--surface-hover);
 }
@@ -374,6 +376,42 @@
   font: inherit;
   font-size: 13px;
 }
+.admin-create {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+}
+.admin-create[hidden] {
+  display: none;
+}
+.admin-create label {
+  display: grid;
+  flex: 1 1 160px;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+}
+.admin-create input,
+.admin-create select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+.admin-create button:disabled {
+  opacity: 0.6;
+}
 .admin-code {
   padding: 2px 6px;
   border-radius: 4px;
@@ -390,6 +428,44 @@
   line-height: 1.5;
 }
 .admin-status.is-bad {
+  color: var(--danger);
+}
+.admin-head > .admin-status {
+  margin: 0 0 0 auto;
+}
+.admin-console > .admin-status {
+  flex: none;
+  margin: 0;
+  padding: 6px 18px;
+  overflow-wrap: anywhere;
+}
+.admin-status:empty {
+  display: none;
+}
+
+.operation-feedback {
+  position: fixed;
+  z-index: 100;
+  inset: max(12px, env(safe-area-inset-top)) 0 auto;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(440px, calc(100% - 24px));
+  margin: 0 auto;
+  padding: 9px 14px;
+  border: 1px solid currentColor;
+  border-radius: var(--r-s);
+  background: var(--ok-soft);
+  color: var(--accent);
+  box-shadow: var(--elev-3);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+  text-align: center;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.operation-feedback[data-tone='error'] {
+  background: var(--danger-soft);
   color: var(--danger);
 }
 

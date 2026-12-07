@@ -36,12 +36,14 @@ import {
 } from 'town-shared/models/builtin'
 import { createBuiltinRows } from 'town-shared/models/builtinRows'
 import { onBack } from 'town-shared/platform'
-import { BUILTIN, PRESETS, providerRow, quickModelNames } from 'town-shared/providers'
+import { BUILTIN, PRESETS, providerRow } from 'town-shared/providers'
+import { createModelPicker } from 'town-shared/models/modelList'
 import type { ModelChoice } from 'town-shared/protocol'
 import { settingRow } from 'town-shared/settings/controls'
 import { createDisplayPage } from 'town-shared/settings/display'
 import { createSoundPage } from 'town-shared/settings/sound'
 import { api } from './api'
+import { showOperationFeedback } from './operationFeedback'
 import './settings.css'
 
 const LATER_KEY = 'town:model-prompt-later'
@@ -83,16 +85,20 @@ export function installHomeSettings(deps: { music: MusicControls }, admin: boole
   const transport = homeTransport()
   const entry = button('', () => open(), 'launcher-settings hud-button')
   entry.append(pixelIcon('gear'), el('span', '设定'))
-  query(document, '#launcher-music-toggle').before(entry)
+  query(document, '.launcher-music').before(entry)
   const connect = (provider?: string) =>
     connectModel(transport, {
       title: '连接模型服务',
-      text: '选一个服务，填上你在那里申请的密钥，测试连通后就保存。',
+      text: '填上 DeepSeek 密钥，获取可用模型列表并选择，测试连通后保存。',
       dismiss: '取消',
       confirm: '测试并保存',
       provider,
+      onRequestError: (message) => showOperationFeedback(message, 'error'),
     }).then((result) => {
-      if (result === 'connected') refresh()
+      if (result === 'connected') {
+        showOperationFeedback('模型服务已连接并保存')
+        refresh()
+      }
       return result
     })
 
@@ -170,10 +176,14 @@ export function installHomeSettings(deps: { music: MusicControls }, admin: boole
     el('h2', '模型服务'),
     el('p', '村民靠它思考。密钥只保存在这台设备上，所有小镇共用。', 'hint'),
     modelRows,
-    el('p', 'Ollama、自定义地址等服务，进入小镇后在「设定 · 模型服务」里配置。', 'hs-note'),
+    el('p', '暂时只支持配置 DeepSeek。', 'hs-note'),
     status
   )
   const toolRows = el('div', '', 'set-rows')
+  const toolPicker = createModelPicker(() => {
+    if (toolPicker.value) void saveTool({ provider: 'deepseek', model: toolPicker.value })
+  })
+  toolPicker.select.setAttribute('aria-label', '建镇用的模型')
   const tool = el('section', '', 'spage')
   tool.append(el('h2', '建镇用的模型'), toolRows)
   const sound = createSoundPage(false, {
@@ -199,6 +209,7 @@ export function installHomeSettings(deps: { music: MusicControls }, admin: boole
     sound.onShow?.()
     display.onShow?.()
     if (admin) renderSettings()
+    if (admin) void toolPicker.load()
     dialog.showModal()
     body.scrollTop = 0
     offBack = onBack(() => {
@@ -216,7 +227,7 @@ export function installHomeSettings(deps: { music: MusicControls }, admin: boole
         const conf = config?.providers.find((c) => c.id === p.id)
         const row = settingRow(
           p.name,
-          conf?.key_mask ? `已连接 · 密钥 ${conf.key_mask}` : p.defaultModel,
+          conf?.key_mask ? `已连接 · 密钥 ${conf.key_mask}` : '未连接',
           button(conf?.key_mask ? '更换密钥' : '连接', () => void connect(p.id))
         )
         if (p.id === 'deepseek') row.querySelector('.set-row-label')?.append(chip('推荐'))
@@ -224,38 +235,20 @@ export function installHomeSettings(deps: { music: MusicControls }, admin: boole
         return row
       })
     )
-    // 建镇用的模型：连上的服务里选一个；一个都没有时，连上第一个会自动用它
-    // 内置模型只给村民过日子用，不会建镇
-    const usable = (config?.providers ?? []).filter(
-      (p) => p.id !== BUILTIN && hasModel({ active: null, providers: [p] })
+    const provider = config?.providers.find((p) => p.id === 'deepseek' && usableProvider(p))
+    toolPicker.set(
+      provider ? providerRow(provider) : null,
+      config?.active?.provider === 'deepseek' ? config.active.model : ''
     )
-    if (!usable.length) {
-      toolRows.replaceChildren(
-        settingRow('一句话建镇时理解你的描述', '连上一个模型服务后自动用它', el('span'))
-      )
-      return
-    }
-    const choose = el('select')
-    choose.setAttribute('aria-label', '建镇用的模型')
-    const choices: ModelChoice[] = []
-    for (const p of usable) {
-      const current = config?.active?.provider === p.id ? config.active.model : undefined
-      for (const model of quickModelNames(p.id, current, p.model)) {
-        const selected = config?.active?.provider === p.id && config.active.model === model
-        choose.append(new Option(`${p.name} · ${model}`, String(choices.length), false, selected))
-        choices.push({ provider: p.id, model })
-      }
-    }
-    choose.onchange = () => {
-      const choice = choices[Number(choose.value)]
-      if (choice) void saveTool(choice)
-    }
-    toolRows.replaceChildren(settingRow('一句话建镇时理解你的描述', '只在建镇时调用一次', choose))
+    toolRows.replaceChildren(
+      settingRow('一句话建镇时理解你的描述', '从 DeepSeek 可用列表手动选择', toolPicker.el)
+    )
   }
 
   async function saveTool(choice: ModelChoice) {
     const config = transport.config()
     if (!config) return
+    toolPicker.lock(true)
     status.textContent = '保存中…'
     try {
       await transport.save({
@@ -263,9 +256,12 @@ export function installHomeSettings(deps: { music: MusicControls }, admin: boole
         providers: config.providers.map(providerRow),
         keys: [],
       })
-      status.textContent = '已保存'
+      showOperationFeedback('已保存')
     } catch (error) {
-      status.textContent = errorText(error)
+      showOperationFeedback(errorText(error), 'error')
+    } finally {
+      status.textContent = ''
+      toolPicker.lock(false)
     }
     renderSettings()
   }

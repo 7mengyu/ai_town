@@ -52,6 +52,7 @@ export function createMusicController(
   options: {
     first?: string
     onStart?: (cell: MusicCell) => void
+    showTemporaryTitle?: boolean
   } = {}
 ) {
   let enabled = readSwitch(ENABLED_KEY)
@@ -194,7 +195,8 @@ export function createMusicController(
       lastTrackId = track.id
       if (previous) mixer.fade(previous.audio, 0, CROSSFADE_MS, true)
       if (crossfade) mixer.fade(audio, 1, previous ? CROSSFADE_MS : 0)
-      showTitle(track)
+      if (options.showTemporaryTitle === false) publish()
+      else showTitle(track)
       if (target) options.onStart?.(target.cell)
     } catch (reason) {
       mixer.forget(audio)

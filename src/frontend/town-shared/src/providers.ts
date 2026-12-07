@@ -15,6 +15,9 @@ export interface ProviderPreset {
   quickModels?: string[]
 }
 
+/** 当前开放配置的在线服务；保留旧目录以兼容已有模型绑定。 */
+export const CONFIGURABLE_PROVIDERS = ['deepseek']
+
 export const PRESETS: ProviderPreset[] = [
   {
     id: 'deepseek',

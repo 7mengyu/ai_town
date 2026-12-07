@@ -484,6 +484,7 @@ fn model_settings_are_admin_only() {
         ("POST", "/api/towns/models"),
         ("GET", "/api/towns/models/test"),
         ("POST", "/api/towns/models/test"),
+        ("POST", "/api/towns/models/list"),
         ("GET", "/api/towns/builtin-model"),
         ("POST", "/api/towns/builtin-model"),
     ] {
@@ -497,12 +498,108 @@ fn model_settings_are_admin_only() {
         ("GET", "/api/towns/models"),
         ("POST", "/api/towns/models"),
         ("POST", "/api/towns/models/test"),
+        ("POST", "/api/towns/models/list"),
         ("GET", "/api/towns/builtin-model"),
         ("POST", "/api/towns/builtin-model"),
     ] {
         let (status, body) = call_path(&manager, method, path, &serde_json::json!({}), &admin);
         assert_ne!(status, 403, "{method} {path}: {body}");
     }
+}
+
+#[test]
+fn town_model_list_uses_configured_service_and_saved_key_then_manual_choice() {
+    let manager = admin_manager("town-model-list");
+    let admin = admin_login(&manager);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let provider = serde_json::json!({
+        "id": "deepseek", "name": "DeepSeek",
+        "base_url": format!("http://{}/v1/", listener.local_addr().unwrap()),
+    });
+    let file = serde_json::json!({ "active": null, "providers": [provider],
+        "keys": [{ "provider": "deepseek", "api_key": "fixture-secret-key" }] });
+    assert_eq!(post_user(&manager, "/models", &file, &admin).0, 200);
+    let service = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut request = String::new();
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if line == "\r\n" {
+                break;
+            }
+            request.push_str(&line);
+        }
+        assert!(request.starts_with("GET /v1/models HTTP/1.1"), "{request}");
+        assert!(request.contains("Authorization: Bearer fixture-secret-key"));
+        let body = r#"{"object":"list","data":[{"id":"live-alpha"},{"id":"live-beta"},{"id":"live-alpha"}]}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    });
+    let (status, listed) = post_user(
+        &manager,
+        "/models/list",
+        &serde_json::json!({ "provider": provider }),
+        &admin,
+    );
+    assert_eq!(status, 200, "{listed}");
+    service.join().unwrap();
+    assert_eq!(
+        listed,
+        serde_json::json!({ "models": ["live-alpha", "live-beta"] })
+    );
+    let cookie = format!("Cookie: town_session={SECRET}; town_user={admin}\r\n");
+    let (_, response) = manager.get("/api/towns/models", &cookie);
+    assert!(
+        body_of(&response)["active"].is_null(),
+        "读取列表不能自动选择模型"
+    );
+    let mut chosen = file;
+    chosen["active"] = serde_json::json!({ "provider": "deepseek", "model": "live-beta" });
+    chosen["keys"] = serde_json::json!([]);
+    let (status, saved) = post_user(&manager, "/models", &chosen, &admin);
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["active"]["model"], "live-beta");
+    assert!(!saved.to_string().contains("fixture-secret-key"));
+    let (_, response) = manager.get("/api/towns/options", &cookie);
+    assert_eq!(body_of(&response)["model"]["model"], "live-beta");
+}
+
+#[test]
+fn model_list_reports_empty_or_invalid_responses_without_preset_fallback() {
+    let manager = admin_manager("bad-model-list");
+    let admin = admin_login(&manager);
+    let source = Source::start();
+    let provider = serde_json::json!({ "id": "deepseek", "name": "DeepSeek",
+        "base_url": format!("http://127.0.0.1:{}", source.port) });
+    for body in [r#"{"data":[]}"#, r#"{"unexpected":true}"#, "not-json"] {
+        source.put("/models", body.as_bytes().to_vec());
+        let (status, result) = post_user(
+            &manager,
+            "/models/list",
+            &serde_json::json!({ "provider": provider, "api_key": "temporary-fixture-key" }),
+            &admin,
+        );
+        assert_eq!(status, 400, "{result}");
+        assert!(!result.to_string().contains("temporary-fixture-key"));
+    }
+    let mut unsupported = provider;
+    unsupported["id"] = "kimi".into();
+    assert_eq!(
+        post_user(
+            &manager,
+            "/models/list",
+            &serde_json::json!({ "provider": unsupported }),
+            &admin
+        )
+        .0,
+        400
+    );
 }
 
 /// 假的发布处：清单和模型文件，文件支持 Range。cut 打开时下一次整个模型文件的请求只给一半就断开，像网断了。

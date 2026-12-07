@@ -250,6 +250,173 @@ fn players_register_with_code_and_login() {
 }
 
 #[test]
+fn admin_deletes_registration_codes_without_deleting_registered_users() {
+    let manager = admin_manager("auth-delete-codes");
+    let (admin, _) = admin_login(&manager);
+    let used = new_code(&manager, &admin);
+    let (player, _) = register_player(&manager, &used, "code_player", "player-pass-123");
+    let unused = new_code(&manager, &admin);
+    let remaining = new_code(&manager, &admin);
+    let path = format!("/api/admin/codes/{unused}");
+    for (cookie, expected) in [(None, 401), (Some(player.as_str()), 403)] {
+        let (status, body) = call(&manager, "DELETE", &path, &json!({}), cookie);
+        assert_eq!(status, expected, "{body}");
+    }
+    let (status, _) = manager.request(
+        &format!("DELETE {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: town_user={admin}\r\nContent-Type: application/json\r\n"),
+        "{}",
+    );
+    assert_eq!(status, 403, "删除注册码仍要求防跨站请求头");
+    let (status, body) = call(&manager, "DELETE", &path, &json!({}), Some(&admin));
+    assert_eq!(status, 200, "{body}");
+    let (status, body, _) = register(&manager, &unused, "deleted_user", "player-pass-123");
+    assert_eq!(status, 400, "{body}");
+    let (status, body) = call(&manager, "DELETE", &path, &json!({}), Some(&admin));
+    assert_eq!(status, 404, "{body}");
+
+    // 已使用的码也能清理记录，但不能删除用户或让旧码重新可用。
+    let (status, body) = call(
+        &manager,
+        "DELETE",
+        &format!("/api/admin/codes/{used}"),
+        &json!({}),
+        Some(&admin),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(login(&manager, "code_player", "player-pass-123").0, 200);
+    assert_eq!(
+        register(&manager, &used, "reuse_code", "player-pass-123").0,
+        400
+    );
+    let (status, body) = call(
+        &manager,
+        "GET",
+        "/api/admin/codes",
+        &json!({}),
+        Some(&admin),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(body["codes"].as_array().unwrap().len(), 1);
+    assert_eq!(body["codes"][0]["code"], remaining);
+    let stored: Value =
+        serde_json::from_slice(&fs::read(manager.dir.join("home/register-codes.json")).unwrap())
+            .unwrap();
+    assert!(!stored.to_string().contains(&unused) && !stored.to_string().contains(&used));
+    assert_eq!(
+        register(&manager, &remaining, "remaining_user", "player-pass-123").0,
+        200
+    );
+}
+
+#[test]
+fn admin_creates_users_without_registration_or_replacing_own_session() {
+    let manager = admin_manager("auth-create-users");
+    let (admin, admin_id) = admin_login(&manager);
+    let payload = json!({
+        "nickname": "新管理员", "password": "created-pass-123", "admin": true,
+    });
+    let response = raw_call(&manager, "POST", "/api/admin/users", &payload, Some(&admin));
+    assert_eq!(&response[9..12], "200", "{response}");
+    assert!(
+        session_cookie(&response).is_none(),
+        "创建用户不能切换管理员会话"
+    );
+    let created = body_of(&response);
+    assert_eq!(created["nickname"], "新管理员");
+    assert_eq!(created["admin"], true);
+    assert_eq!(created["disabled"], false);
+    assert!(created.get("password_hash").is_none() && created.get("salt").is_none());
+    let (status, me) = call(&manager, "GET", "/api/auth/me", &json!({}), Some(&admin));
+    assert_eq!(status, 200);
+    assert_eq!(me["id"], admin_id);
+
+    // 创建的管理员立即可以登录并使用管理接口，无需注册码。
+    let (status, logged_in, cookie) = login(&manager, "新管理员", "created-pass-123");
+    assert_eq!(status, 200, "{logged_in}");
+    assert_eq!(logged_in["id"], created["id"]);
+    let (status, list) = call(
+        &manager,
+        "GET",
+        "/api/admin/users",
+        &json!({}),
+        cookie.as_deref(),
+    );
+    assert_eq!(status, 200, "{list}");
+    let stored = fs::read_to_string(manager.dir.join("home/users.json")).unwrap();
+    assert!(!stored.contains("created-pass-123"));
+    let (status, codes) = call(
+        &manager,
+        "GET",
+        "/api/admin/codes",
+        &json!({}),
+        Some(&admin),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(codes["codes"], json!([]));
+
+    // 普通用户同样可以由管理员创建，但不能自行创建管理员或修改权限。
+    let (status, player) = call(
+        &manager,
+        "POST",
+        "/api/admin/users",
+        &json!({ "nickname": "新玩家", "password": "player-pass-123", "admin": false }),
+        Some(&admin),
+    );
+    assert_eq!(status, 200, "{player}");
+    assert_eq!(player["admin"], false);
+    let (status, _, player_cookie) = login(&manager, "新玩家", "player-pass-123");
+    assert_eq!(status, 200);
+    for (cookie, expected) in [(None, 401), (player_cookie.as_deref(), 403)] {
+        let (status, body) = call(&manager, "POST", "/api/admin/users", &payload, cookie);
+        assert_eq!(status, expected, "{body}");
+    }
+    let (status, _) = call(
+        &manager,
+        "POST",
+        &format!("/api/admin/users/{}/admin", player["id"].as_str().unwrap()),
+        &json!({ "admin": true }),
+        player_cookie.as_deref(),
+    );
+    assert_eq!(status, 403);
+    let (status, _) = manager.request(
+        &format!("POST /api/admin/users HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: town_user={admin}\r\nContent-Type: application/json\r\n"),
+        &payload.to_string(),
+    );
+    assert_eq!(status, 403, "创建用户保留跨站写请求防护");
+
+    // 昵称唯一、口令强度和显式权限必填；拒绝后不能留下半个账号。
+    for invalid in [
+        payload,
+        json!({ "nickname": "a", "password": "created-pass-123", "admin": true }),
+        json!({ "nickname": "无效口令", "password": "short", "admin": true }),
+        json!({ "nickname": "缺少权限", "password": "created-pass-123" }),
+    ] {
+        let (status, body) = call(&manager, "POST", "/api/admin/users", &invalid, Some(&admin));
+        assert_eq!(status, 400, "{body}");
+    }
+    let (_, list) = call(
+        &manager,
+        "GET",
+        "/api/admin/users",
+        &json!({}),
+        Some(&admin),
+    );
+    assert_eq!(list["users"].as_array().unwrap().len(), 3);
+
+    // 公共注册接口忽略伪造的管理员标记，仍只注册普通玩家。
+    let code = new_code(&manager, &admin);
+    let (status, registered) = call(
+        &manager,
+        "POST",
+        "/api/auth/register",
+        &json!({ "code": code, "nickname": "注册玩家", "password": "register-pass-123", "admin": true }),
+        None,
+    );
+    assert_eq!(status, 200, "{registered}");
+    assert_eq!(registered["admin"], false);
+}
+
+#[test]
 fn admin_manages_users() {
     let manager = admin_manager("auth-manage");
     let (admin, _) = admin_login(&manager);

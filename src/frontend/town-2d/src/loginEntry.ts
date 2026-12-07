@@ -1,5 +1,6 @@
 // 独立登录页：登录/注册两个页签，调用现有 /api/auth/login 与 /api/auth/register
 // 成功后按 next 参数回到原页面；next 只接受以 / 开头且不以 // 开头的站内地址
+import 'town-shared/style.css'
 import { el } from 'town-shared/dom'
 import { errorText } from 'town-shared/format'
 import { safeNext } from './loginNext'
@@ -38,6 +39,8 @@ function main() {
   const tabs = el('div', '', 'login-tabs')
   const loginTab = el('button', '登录', 'login-tab')
   const registerTab = el('button', '注册', 'login-tab')
+  loginTab.type = 'button'
+  registerTab.type = 'button'
   tabs.append(loginTab, registerTab)
 
   const nicknameField = el('label', '', 'login-field')

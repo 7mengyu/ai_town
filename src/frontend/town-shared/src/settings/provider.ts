@@ -6,7 +6,8 @@ import { providerTestCommand, type ProviderEdit } from './providerCommands'
 // 纪律：密钥只往服务端送，回读永远只有掩码；输入框留空 = 保持已存密钥。
 
 import type { ActiveModelChoice, ProviderView, ServerMsg } from '../protocol'
-import { modelCandidates, needsKey, providerModel, type ProviderPreset } from '../providers'
+import { needsKey, type ProviderPreset } from '../providers'
+import { createModelPicker } from '../models/modelList'
 import { newId } from '../ids'
 import { $, type PageDeps } from './page'
 
@@ -32,8 +33,9 @@ export function createProviderForm(preset: ProviderPreset, deps: PageDeps): Prov
   el.innerHTML = providerTemplate(preset)
   const url = $<HTMLInputElement>(el, '.p-url')
   const key = $<HTMLInputElement>(el, '.p-key')
-  const model = $<HTMLInputElement>(el, '.p-model')
-  const datalist = $<HTMLDataListElement>(el, '.p-model + datalist')
+  const picker = createModelPicker(markDirty)
+  picker.select.id = `p-model-${preset.id}`
+  $<HTMLElement>(el, '.p-model-picker').append(picker.el)
   const testStatus = $<HTMLElement>(el, '.p-test-status')
 
   let conf: ProviderView | undefined // 服务端已存的该服务商配置
@@ -41,8 +43,8 @@ export function createProviderForm(preset: ProviderPreset, deps: PageDeps): Prov
   let dirty = false
 
   const savedUrl = () => conf?.base_url || preset.baseUrl
-  /** 框里先显示什么：存过的模型名；没存过时默认模型用着这个服务就填它，再不然填预置的缺省 */
-  const savedModel = () => providerModel(preset.id, conf, active)
+  /** 仅恢复玩家已经保存的选择，不把预置默认值当作玩家的选择。 */
+  const savedModel = () => conf?.model || (active?.provider === preset.id ? active.model : '')
 
   /** 密钥框的占位跟着地址走：地址改成本机的，就不用密钥 */
   function keyHint() {
@@ -60,23 +62,36 @@ export function createProviderForm(preset: ProviderPreset, deps: PageDeps): Prov
 
   function fillForm() {
     url.value = savedUrl()
-    model.value = savedModel()
     fillKey()
-    datalist.replaceChildren(...modelCandidates(preset.id, conf).map((m) => new Option(m)))
+    picker.set(
+      { id: preset.id, name: preset.name, base_url: url.value.trim() },
+      savedModel(),
+      '',
+      !!conf?.key_mask
+    )
   }
 
   function markDirty() {
-    dirty = url.value !== savedUrl() || key.value !== '' || model.value.trim() !== savedModel()
+    dirty = url.value !== savedUrl() || key.value !== '' || picker.value !== savedModel()
     deps.onDirty()
   }
-  for (const inp of [url, key, model]) inp.addEventListener('input', markDirty)
+  for (const inp of [url, key])
+    inp.addEventListener('input', () => {
+      picker.set(
+        { id: preset.id, name: preset.name, base_url: url.value.trim() },
+        savedModel(),
+        key.value.trim(),
+        false
+      )
+      markDirty()
+    })
   url.addEventListener('input', keyHint)
 
   const providerMsg = () => ({
     id: preset.id,
     name: preset.name,
     base_url: url.value.trim(),
-    model: model.value.trim(),
+    model: picker.value,
   })
 
   /** 正在等结果的连接测试的请求编号 */
@@ -87,10 +102,14 @@ export function createProviderForm(preset: ProviderPreset, deps: PageDeps): Prov
     testStatus.className = 'form-status p-test-status ' + (ok ? 'ok' : 'drop')
   }
   $<HTMLButtonElement>(el, '.p-test').onclick = () => {
+    if (!picker.value) {
+      showTest(false, '先获取可用模型列表，再选择模型')
+      return
+    }
     testStatus.textContent = '测试中…'
     testStatus.className = 'form-status p-test-status'
     testing = newId()
-    deps.send(providerTestCommand(testing, providerMsg(), model.value.trim(), key.value.trim()))
+    deps.send(providerTestCommand(testing, providerMsg(), picker.value, key.value.trim()))
   }
 
   fillForm()
@@ -103,12 +122,13 @@ export function createProviderForm(preset: ProviderPreset, deps: PageDeps): Prov
       const out: string[] = []
       if (url.value !== savedUrl()) out.push('服务地址')
       if (key.value !== '') out.push('API 密钥')
-      if (model.value.trim() !== savedModel()) out.push('模型名')
+      if (picker.value !== savedModel()) out.push('模型名')
       return out
     },
     draft() {
       const provider = providerMsg()
       if (!provider.base_url) return `${preset.name}的服务地址不能为空`
+      if (!picker.value) return '先获取可用模型列表，再选择模型'
       return { provider, key: key.value.trim() }
     },
     saved() {

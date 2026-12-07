@@ -30,6 +30,7 @@ import { installSelects } from 'town-shared/design/select'
 import { installFavicon, logoUrl } from 'town-shared/brand/brand'
 import { installHomeSettings } from './settings'
 import { createInvitePanel } from './invite'
+import { showOperationFeedback } from './operationFeedback'
 import { clockText, createSceneryBar, sceneryIcon, type Scenery } from './scenery'
 import { themeOf, type MapTheme } from '../map/themes'
 import { decoratePixels, pixelIcon } from 'town-shared/game/pixel'
@@ -222,10 +223,13 @@ document.addEventListener('keydown', (event) => {
 })
 const launcherMusic = createMusicController(
   query<HTMLButtonElement>(document, '#launcher-music-toggle'),
-  { first: 'title-overture' }
+  { first: 'title-overture', showTemporaryTitle: false }
 )
 launcherMusic.setChoice(titleChoice(MUSIC_TRACKS))
-const musicPlayer = createMusicPlayer(launcherMusic, { host: launcher, placement: 'home' })
+const musicPlayer = createMusicPlayer(launcherMusic, {
+  host: query(document, '.launcher-music'),
+  placement: 'home',
+})
 window.addEventListener(
   'pagehide',
   () => {
@@ -657,12 +661,21 @@ async function refresh(id?: string) {
       ...groups.filter(([, cards]) => cards.length).map(([name, cards]) => mapGroup(name, cards))
     )
     $('map-empty').hidden = maps.length > 0
+    $('pause-retry').hidden = true
     syncInsets()
     const wanted = id ?? new URLSearchParams(location.search).get('map')
     const initial = maps.find((m) => m.id === wanted)
     const prefab = PREFABS.find((p) => prefabTownId(p) === wanted)
     if (!initial && prefab && admin) await buildPrefab(prefab)
     else if (initial ?? maps[0]) await select(initial ?? maps[0]!)
+    else {
+      $('selection-status').textContent = '请选择小镇'
+      $('pause-status').textContent = ''
+      const previewStatus = $('preview-state')
+      previewStatus.textContent = ''
+      previewStatus.hidden = true
+      retry.hidden = true
+    }
     return true
   } catch (error) {
     $('selection-status').textContent = '小镇列表加载失败'
@@ -814,10 +827,10 @@ close.onclick = async () => {
     if (selected?.id === map.id) {
       selected.running = false
       updateActions()
-      $('pause-status').textContent = '进度已保存，小镇已关闭'
     }
+    showOperationFeedback('进度已保存，小镇已关闭')
   } catch (error) {
-    $('pause-status').textContent = errorText(error)
+    showOperationFeedback(errorText(error), 'error')
   } finally {
     closing = false
     close.disabled = false
@@ -872,7 +885,9 @@ remove.onclick = async () => {
   remove.disabled = true
   enter.disabled = true
   close.disabled = true
-  $('pause-status').textContent = '正在关闭服务并删除地图…'
+  const status = $('pause-status')
+  const previousStatus = status.textContent
+  status.textContent = '正在关闭服务并删除地图…'
   try {
     await api(`/${encodeURIComponent(map.id)}/delete`, {})
     forgetCover(map.id)
@@ -883,10 +898,15 @@ remove.onclick = async () => {
       dropPendingPreview()
       remove.hidden = true
       document.querySelector<HTMLElement>('.map-detail')!.hidden = true
+      $('preview-state').hidden = true
+      retry.hidden = true
     }
-    if (await refresh(selected?.id)) $('pause-status').textContent = `已删除“${map.name}”。`
+    status.textContent = previousStatus
+    showOperationFeedback(`已删除“${map.name}”。`)
+    await refresh(selected?.id)
   } catch (error) {
-    $('pause-status').textContent = errorText(error)
+    status.textContent = previousStatus
+    showOperationFeedback(errorText(error), 'error')
   } finally {
     deleting = false
     remove.disabled = false
@@ -904,7 +924,9 @@ reset.onclick = async () => {
     return
   deleting = true
   enter.disabled = true
-  $('pause-status').textContent = '正在清掉这一局…'
+  const status = $('pause-status')
+  const previousStatus = status.textContent
+  status.textContent = '正在清掉这一局…'
   try {
     await api(`/${encodeURIComponent(map.id)}/reset`, {})
     forgetCover(map.id)
@@ -912,7 +934,8 @@ reset.onclick = async () => {
     deleting = false
     await buildPrefab(prefab)
   } catch (error) {
-    $('pause-status').textContent = errorText(error)
+    status.textContent = previousStatus
+    showOperationFeedback(errorText(error), 'error')
     enter.disabled = !selected?.available
   } finally {
     deleting = false

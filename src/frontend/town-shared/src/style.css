@@ -32,6 +32,14 @@ select {
   gap: 6px;
   align-items: center;
 }
+.model-picker {
+  min-width: 0;
+  max-width: 100%;
+}
+.model-picker select {
+  min-width: 0;
+  flex: 1 1 180px;
+}
 .dim {
   color: var(--dim);
   font-size: 11px;

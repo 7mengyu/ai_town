@@ -54,6 +54,7 @@ export function initCharactersPanel(deps: CharactersDeps) {
   let life = new Map<string, string | undefined>()
   let deadRefreshed: string | null = null
   let loading = false
+  let loadFailed = false
   let opening = 0
   let busy = false
   let status = { text: '', bad: false }
@@ -61,6 +62,7 @@ export function initCharactersPanel(deps: CharactersDeps) {
   async function load() {
     if (loading || busy) return
     loading = true
+    loadFailed = false
     status = { text: '读取角色中…', bad: false }
     render()
     try {
@@ -72,6 +74,7 @@ export function initCharactersPanel(deps: CharactersDeps) {
       templates = availableTemplates(result.templates)
       status = { text: '', bad: false }
     } catch (error) {
+      loadFailed = true
       status = { text: errorText(error), bad: true }
     } finally {
       loading = false
@@ -150,6 +153,11 @@ export function initCharactersPanel(deps: CharactersDeps) {
       const line = el('p', status.text, `rv-notice${status.bad ? ' drop' : ''}`)
       line.setAttribute('role', 'status')
       box.append(line)
+    }
+    if (loadFailed) {
+      box.append(button('重试', () => void load(), 'primary'))
+      page.replaceChildren(box)
+      return
     }
     const state = characterView(binding, {
       previous,

@@ -1,13 +1,7 @@
 import type { ActiveModelChoice, ProviderView, ServerMsg } from '../protocol'
 import { statusLine } from '../dom'
-import {
-  BUILTIN,
-  PRESETS,
-  modelCandidates,
-  needsKey,
-  providerModel,
-  providerRow,
-} from '../providers'
+import { BUILTIN, PRESETS, needsKey, providerRow } from '../providers'
+import { createModelPicker } from '../models/modelList'
 import type { SettingsPage } from '../settingsCenter'
 import { $, type PageDeps } from './page'
 
@@ -23,21 +17,22 @@ export function createModelPage(deps: PageDeps): SettingsPage {
     </div>
     <div class="form-row">
       <label for="use-model">模型名</label>
-      <input id="use-model" list="use-model-list" spellcheck="false">
-      <datalist id="use-model-list"></datalist>
+      <div id="use-model-picker"></div>
     </div>
     <div class="form-status dim" id="use-prov-state"></div>
     <div class="row"><button type="button" id="use-goto">去配置此服务</button></div>
     <p class="hint" id="use-current"></p>
     <div class="page-status"></div>`
   const sel = $<HTMLSelectElement>(el, '#use-prov')
-  const model = $<HTMLInputElement>(el, '#use-model')
-  const datalist = $<HTMLDataListElement>(el, '#use-model-list')
+  const picker = createModelPicker(onInput)
+  picker.select.id = 'use-model'
+  $<HTMLElement>(el, '#use-model-picker').append(picker.el)
   const provState = $<HTMLElement>(el, '#use-prov-state')
   const current = $<HTMLElement>(el, '#use-current')
   const status = $<HTMLElement>(el, '.page-status')
 
   let configured: ProviderView[] = []
+  let allProviders: ProviderView[] = []
   /** 应用带着内置模型：村民不指定默认模型也能用它 */
   let builtin = false
   let active: ActiveModelChoice | null = null
@@ -63,9 +58,8 @@ export function createModelPage(deps: PageDeps): SettingsPage {
   }
 
   function fillModels() {
-    datalist.replaceChildren(
-      ...modelCandidates(sel.value, confOf(sel.value)).map((m) => new Option(m))
-    )
+    const conf = confOf(sel.value)
+    picker.set(conf ? providerRow(conf) : null, active?.provider === sel.value ? active.model : '')
   }
 
   function fill() {
@@ -76,7 +70,6 @@ export function createModelPage(deps: PageDeps): SettingsPage {
       chosen && configured.some((p) => p.id === chosen.provider)
         ? chosen.provider
         : (configured[0]?.id ?? '')
-    model.value = active?.model ?? ''
     fillModels()
     renderProvState()
     renderCurrent()
@@ -96,19 +89,13 @@ export function createModelPage(deps: PageDeps): SettingsPage {
   }
 
   function onInput() {
-    dirty = sel.value !== (active?.provider ?? '') || model.value !== (active?.model ?? '')
+    dirty = sel.value !== (active?.provider ?? '') || picker.value !== (active?.model ?? '')
     renderProvState()
     deps.onDirty()
   }
   sel.addEventListener('change', () => {
-    // 换服务商时模型名跟着换：换回已保存的服务商用已存的名字，否则用「模型服务」里给它填的、
-    // 再没有用预置的缺省（可再手改）；都没有的留空，不能沿用上一家的模型名
-    model.value =
-      sel.value === active?.provider ? active.model : providerModel(sel.value, confOf(sel.value))
     fillModels()
-    onInput()
   })
-  model.addEventListener('input', onInput)
   $<HTMLButtonElement>(el, '#use-goto').onclick = () => {
     if (sel.value) deps.showPage('prov-' + sel.value)
   }
@@ -125,17 +112,17 @@ export function createModelPage(deps: PageDeps): SettingsPage {
         setStatus('尚未配置任何模型服务，请先到「模型服务」页配置', 'drop')
         return
       }
-      if (!model.value.trim()) {
-        setStatus('模型名不能为空', 'drop')
+      if (!picker.value) {
+        setStatus('请先获取可用模型列表，再选择模型', 'drop')
         return
       }
       // 这里是非村民工具模型，不参与村民路由。
       const choice: ActiveModelChoice = {
         provider: sel.value,
-        model: model.value.trim(),
+        model: picker.value,
       }
       // providers 原样保留（连同各服务记着的模型名），只改 active；密钥不碰
-      const providers = configured.map(providerRow)
+      const providers = allProviders.map(providerRow)
       // 先写「保存中…」：没连上时回执立刻回来，结果不能被它盖掉
       setStatus('保存中…')
       deps.save(
@@ -157,11 +144,15 @@ export function createModelPage(deps: PageDeps): SettingsPage {
       setStatus('已放弃修改，恢复为已保存的默认模型')
       deps.onDirty()
     },
+    onShow() {
+      if (!dirty) void picker.load()
+    },
     handleMsg(msg: ServerMsg) {
       if (msg.type !== 'model_config') return
       // 默认模型还要写人设、生成人物，内置模型只练过村民过日子
-      configured = msg.providers.filter((p) => p.id !== BUILTIN)
-      builtin = configured.length < msg.providers.length
+      allProviders = msg.providers
+      configured = msg.providers.filter((p) => p.id === 'deepseek')
+      builtin = msg.providers.some((p) => p.id === BUILTIN)
       active = msg.active
       if (!dirty) fill()
       else renderCurrent()

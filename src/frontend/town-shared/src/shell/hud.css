@@ -39,6 +39,9 @@
 .hud-flags > * {
   pointer-events: auto;
 }
+.hud-row {
+  flex-wrap: wrap;
+}
 /* 头像条排在这一列里，跟着上面的提示往下让；化身时头像条藏起来，时钟牌和开始钮还在 */
 #hud-left > .resident-strip {
   position: static;
@@ -203,6 +206,19 @@ html[data-empty-town] .speed-toggle.go .pixel-icon {
 .hud-button[aria-expanded='true'] {
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+.hud-back-label {
+  display: grid;
+  gap: 2px;
+  text-align: left;
+}
+.hud-back-label b {
+  font: inherit;
+}
+.hud-back-label small {
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 400;
 }
 .hud-menu-button {
   position: absolute;

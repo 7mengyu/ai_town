@@ -330,6 +330,21 @@ impl Auth {
         Ok(users.iter().map(User::listed).collect())
     }
 
+    /// 管理员直接创建账号：不消耗注册码，也不为新用户签发或替换当前会话。
+    fn create_user(&self, nickname: &str, password: &str, admin: bool) -> Result<Value, ApiError> {
+        validate_nickname(nickname)?;
+        validate_password(password)?;
+        self.edit(|users, _| {
+            if users.iter().any(|u| u.nickname == nickname) {
+                return Err(ApiError::bad("昵称已被使用"));
+            }
+            let user = User::create(nickname, password, admin)?;
+            let value = user.listed();
+            users.push(user);
+            Ok((value, true))
+        })
+    }
+
     /// 重置口令后，该用户的旧口令与旧会话一起失效
     pub fn reset_password(&self, id: &str, password: &str) -> Result<(), ApiError> {
         validate_password(password)?;
@@ -413,6 +428,18 @@ impl Auth {
             let value = code.listed();
             codes.push(code);
             Ok((value, true))
+        })
+    }
+
+    /// 删除注册码或已使用记录；不触碰使用该码注册的用户。
+    pub fn delete_code(&self, code: &str) -> Result<(), ApiError> {
+        self.edit(|_, codes| {
+            let index = codes
+                .iter()
+                .position(|entry| entry.code == code)
+                .ok_or_else(|| ApiError::new(404, "注册码不存在"))?;
+            codes.remove(index);
+            Ok(((), true))
         })
     }
 
@@ -603,6 +630,22 @@ pub fn admin_api(app: &App, req: &Request, rest: &str) -> Result<Response, ApiEr
         ("GET" | "HEAD", "/users") => {
             Ok(Response::json(200, &json!({ "users": app.auth.users()? })))
         }
+        ("POST", "/users") => {
+            let body = crate::routes::body(req)?;
+            let nickname = body["nickname"]
+                .as_str()
+                .ok_or_else(|| ApiError::bad("缺少昵称"))?;
+            let password = body["password"]
+                .as_str()
+                .ok_or_else(|| ApiError::bad("缺少口令"))?;
+            let admin = body["admin"]
+                .as_bool()
+                .ok_or_else(|| ApiError::bad("缺少管理员标记"))?;
+            Ok(Response::json(
+                200,
+                &app.auth.create_user(nickname, password, admin)?,
+            ))
+        }
         ("GET" | "HEAD", "/codes") => {
             Ok(Response::json(200, &json!({ "codes": app.auth.codes()? })))
         }
@@ -672,6 +715,13 @@ pub fn admin_api(app: &App, req: &Request, rest: &str) -> Result<Response, ApiEr
         }
         ("DELETE", rest) => {
             crate::routes::body(req)?;
+            if let Some(code) = rest
+                .strip_prefix("/codes/")
+                .filter(|code| !code.is_empty() && !code.contains('/'))
+            {
+                app.auth.delete_code(code)?;
+                return ok();
+            }
             let Some(id) = rest.strip_prefix("/users/").filter(|id| !id.contains('/')) else {
                 return Err(not_found());
             };

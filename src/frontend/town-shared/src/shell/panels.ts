@@ -276,6 +276,9 @@ export function createPanels(input: ShellInputs) {
     player: currentPlayerId(location.search),
   })
   const open = createOpeners({ avatar, pages, props, books, session })
+  const manageResidents = $('open-resident-management')
+  manageResidents.hidden = !admin || !!input.replay
+  manageResidents.onclick = admin && !input.replay ? open.manageResidents : null
   // 菜单里的「消耗」「设定」（shell/plain.html）
   $('open-usage').onclick = open.usage
   $('open-settings').onclick = canManage ? () => session.enter() : null
@@ -396,6 +399,7 @@ function createOpeners(parts: {
   const characters = () => pages.characters.open()
   return {
     residents: pages.multiplayer ? characters : guarded(() => pages.residents.open()),
+    manageResidents: guarded(() => pages.residents.open('library')),
     newVillager: pages.multiplayer ? characters : guarded(() => pages.residents.create()),
     library: pages.multiplayer ? characters : guarded(() => pages.residents.open('library')),
     // 「道具」开关道具浮窗；地图不支持摆道具时打开整页

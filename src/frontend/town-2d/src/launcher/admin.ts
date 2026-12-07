@@ -12,6 +12,7 @@ import {
   libraryEditorSave,
   type LibraryEditor,
 } from './libraryLogic'
+import { showOperationFeedback } from './operationFeedback'
 import './account.css'
 
 interface UserEntry {
@@ -50,31 +51,31 @@ export function createAdminConsole() {
   const title = el('h1', '管理后台')
   title.id = 'admin-console-title'
   const close = button('关闭', () => dialog.close(), 'admin-close')
-  head.append(title, close)
-  const body = el('div', '', 'admin-body')
   const status = el('p', '', 'admin-status')
   status.setAttribute('role', 'status')
+  const refreshError = el('p', '', 'admin-status is-bad')
+  refreshError.setAttribute('role', 'status')
+  head.append(title, status, close)
+  const body = el('div', '', 'admin-body')
   const usersSection = el('section', '', 'admin-section')
   const codesSection = el('section', '', 'admin-section')
   const worldsSection = el('section', '', 'admin-section')
   const librarySection = el('section', '', 'admin-section')
   const locksSection = el('section', '', 'admin-section')
-  body.append(usersSection, codesSection, worldsSection, librarySection, locksSection, status)
-  dialog.append(head, body)
+  body.append(usersSection, codesSection, worldsSection, librarySection, locksSection)
+  dialog.append(head, refreshError, body)
   document.body.append(dialog)
 
   let me = ''
   let users: UserEntry[] = []
   let codes: CodeEntry[] = []
+  // 先发出的列表请求可能晚于删除返回，不能把已经删除的记录重新画出来。
+  const deletedCodes = new Set<string>()
+  const deletingCodes = new Set<string>()
   let towns: TownEntry[] = []
   let templates: ResidentTemplate[] = []
   let details = new Map<string, MemberList | null>()
   let locks: LockEntry[] = []
-
-  function setStatus(text: string, bad = false) {
-    status.textContent = text
-    status.classList.toggle('is-bad', bad)
-  }
 
   async function load() {
     const [userList, codeList, townList, libraryList, lockList] = await Promise.all([
@@ -85,7 +86,7 @@ export function createAdminConsole() {
       request<{ locks: LockEntry[] }>('/api/admin/locks'),
     ])
     users = userList.users
-    codes = codeList.codes
+    codes = codeList.codes.filter((code) => !deletedCodes.has(code.code))
     towns = townList.towns
     templates = libraryList.templates
     locks = lockList.locks
@@ -98,14 +99,24 @@ export function createAdminConsole() {
     render()
   }
 
-  async function act(run: () => Promise<string>) {
-    setStatus('处理中…')
+  async function act(run: () => Promise<string>, reloadAfter = true) {
+    status.textContent = '处理中…'
     try {
-      const message = await run()
-      await load()
-      setStatus(message)
+      showOperationFeedback(await run())
+      if (reloadAfter) await reload()
     } catch (error) {
-      setStatus(errorText(error), true)
+      showOperationFeedback(errorText(error), 'error')
+    } finally {
+      status.textContent = ''
+    }
+  }
+
+  async function reload() {
+    try {
+      await load()
+      refreshError.textContent = ''
+    } catch (error) {
+      refreshError.textContent = `列表刷新失败，请关闭并重新打开管理后台重试。${errorText(error)}`
     }
   }
 
@@ -123,6 +134,54 @@ export function createAdminConsole() {
   }
 
   function renderUsers() {
+    const create = el('form', '', 'admin-create')
+    create.hidden = true
+    const nicknameLabel = el('label', '昵称')
+    const nickname = el('input')
+    nickname.name = 'nickname'
+    nickname.required = true
+    nickname.minLength = 2
+    nickname.maxLength = 16
+    nickname.autocomplete = 'off'
+    nickname.placeholder = '2-16 个字符，可用中文、字母、数字或下划线'
+    nicknameLabel.append(nickname)
+    const passwordLabel = el('label', '口令')
+    const password = el('input')
+    password.name = 'password'
+    password.type = 'password'
+    password.required = true
+    password.minLength = 8
+    password.maxLength = 64
+    password.autocomplete = 'new-password'
+    password.placeholder = '8-64 个字符'
+    passwordLabel.append(password)
+    const permissionLabel = el('label', '权限')
+    const permission = el('select')
+    permission.name = 'permission'
+    permission.append(new Option('普通用户', 'player'), new Option('管理员', 'admin'))
+    permissionLabel.append(permission)
+    const save = el('button', '创建用户')
+    save.type = 'submit'
+    create.append(nicknameLabel, passwordLabel, permissionLabel, save)
+    create.onsubmit = (event) => {
+      event.preventDefault()
+      if (save.disabled) return
+      const name = nickname.value.trim()
+      const admin = permission.value === 'admin'
+      save.disabled = true
+      void act(async () => {
+        await request<UserEntry>('/api/admin/users', {
+          method: 'POST',
+          body: { nickname: name, password: password.value, admin },
+        })
+        create.reset()
+        return `已创建${admin ? '管理员' : '用户'}“${name}”`
+      }).finally(() => (save.disabled = false))
+    }
+    const createUser = button('新增用户', () => {
+      create.hidden = !create.hidden
+      if (!create.hidden) nickname.focus()
+    })
     const list = el('div', '', 'admin-list')
     for (const user of users) {
       const row = el('div', '', 'admin-row')
@@ -219,7 +278,9 @@ export function createAdminConsole() {
     usersSection.replaceChildren(
       el('h2', '用户'),
       el('p', '昵称与口令登录。禁用会立刻踢下线；删除会清掉成员关系与房主身份。', 'admin-hint'),
+      createUser,
       createCode,
+      create,
       list
     )
   }
@@ -230,12 +291,36 @@ export function createAdminConsole() {
       const row = el('div', '', 'admin-row')
       const codeText = el('code', code.code, 'admin-code')
       const used = code.used_by ? `已由 ${userName(code.used_by)} 使用` : '未使用'
-      row.append(codeText, el('span', used, 'admin-note'))
+      const remove = button('删除', () => {
+        if (deletingCodes.has(code.code)) return
+        deletingCodes.add(code.code)
+        remove.disabled = true
+        void act(async () => {
+          await request(`/api/admin/codes/${encodeURIComponent(code.code)}`, {
+            method: 'DELETE',
+            body: {},
+          })
+          deletedCodes.add(code.code)
+          codes = codes.filter((entry) => entry.code !== code.code)
+          renderCodes()
+          return '注册码已删除'
+        }, false).finally(() => {
+          deletingCodes.delete(code.code)
+          if (!deletedCodes.has(code.code)) renderCodes()
+        })
+      })
+      remove.disabled = deletingCodes.has(code.code)
+      remove.setAttribute('aria-label', `删除注册码 ${code.code}`)
+      row.append(codeText, el('span', used, 'admin-note'), remove)
       list.append(row)
     }
     codesSection.replaceChildren(
       el('h2', '注册码'),
-      el('p', '每个码只能用一次。玩家注册页填昵称、口令和注册码。', 'admin-hint'),
+      el(
+        'p',
+        '每个码只能用一次。未使用的码删除后立即失效，清理已使用记录不影响用户。',
+        'admin-hint'
+      ),
       list
     )
   }
@@ -307,12 +392,14 @@ export function createAdminConsole() {
   const libraryEditorTitle = el('h2')
   const libraryBody = el('div', '', 'admin-library-body')
   const libraryStatus = el('p', '', 'admin-status')
+  libraryStatus.setAttribute('role', 'status')
   const libraryFoot = el('div', '', 'admin-library-foot')
   const librarySave = button('保存', () => void saveLibrary(), 'primary')
   const libraryCancel = button('取消', () => libraryEditor.close())
   libraryFoot.append(libraryCancel, librarySave)
   const brief = textarea('', 2, '例如：一个爱钓鱼、话不多的老渔夫，早起晚归，喜欢在渔港待着')
   const generateStatus = el('span', '', 'dim')
+  generateStatus.setAttribute('role', 'status')
   const generate = button('用模型生成', () => void generateLibrary(), 'primary')
   const aiRow = el('div', '', 'row')
   aiRow.append(generate, generateStatus)
@@ -368,12 +455,11 @@ export function createAdminConsole() {
       })
       editor = libraryEditorApply(editor, result.fields)
       editorForm.fill(result.fields)
-      generateStatus.className = 'dim'
-      generateStatus.textContent = '已填入表单，可以继续修改'
+      showOperationFeedback('已填入表单，可以继续修改')
     } catch (error) {
-      generateStatus.className = 'drop'
-      generateStatus.textContent = `生成失败：${errorText(error)}`
+      showOperationFeedback(`生成失败：${errorText(error)}`, 'error')
     } finally {
+      generateStatus.textContent = ''
       generate.disabled = false
     }
   }
@@ -396,11 +482,12 @@ export function createAdminConsole() {
         body: libraryEditorSave(editor),
       })
       libraryEditor.close()
-      await load()
-      setStatus(wasEdit ? '角色已保存' : '角色已新建')
+      showOperationFeedback(wasEdit ? '角色已保存' : '角色已新建')
+      await reload()
     } catch (error) {
-      setEditorStatus(errorText(error), true)
+      showOperationFeedback(errorText(error), 'error')
     } finally {
+      setEditorStatus('')
       librarySave.disabled = false
     }
   }
@@ -488,7 +575,11 @@ export function createAdminConsole() {
     }
     locksSection.replaceChildren(
       el('h2', '登录锁定'),
-      el('p', '同一 IP 连续登录失败 5 次会被锁定 99 天。管理员可在此查看并手动解锁。', 'admin-hint'),
+      el(
+        'p',
+        '同一 IP 连续登录失败 5 次会被锁定 99 天。管理员可在此查看并手动解锁。',
+        'admin-hint'
+      ),
       list
     )
   }
@@ -497,11 +588,8 @@ export function createAdminConsole() {
     open(account: Account) {
       me = account.id
       if (!dialog.open) dialog.showModal()
-      setStatus('正在加载…')
-      load().then(
-        () => setStatus(''),
-        (error) => setStatus(errorText(error), true)
-      )
+      status.textContent = '正在加载…'
+      void reload().finally(() => (status.textContent = ''))
     },
   }
 }
