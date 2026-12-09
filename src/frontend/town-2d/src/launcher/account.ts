@@ -42,8 +42,8 @@ async function signOut() {
 }
 
 type Callbacks = {
-  /** 登录、注册或加入世界之后刷新选镇列表；selectId 是刚加入的世界 */
-  refresh(account: Account, selectId?: string): Promise<void>
+  /** 登录、注册、加入或重置世界之后刷新选镇列表；false 表示读取失败。 */
+  refresh(account: Account, selectId?: string): Promise<void | boolean>
 }
 
 /** 登录层、右上角的账号与管理后台入口、加入世界。返回启动时问到的账号是否处理完。 */
@@ -52,8 +52,10 @@ export async function installAccount(callbacks: Callbacks): Promise<void> {
   // 还没问清楚账号时先把选镇页藏起来，避免没登录时闪一下别人的世界列表
   launcher.classList.add('is-locked')
   const corner = query(document, '.launcher-corner')
-  const adminConsole = createAdminConsole()
   let account: Account | null = null
+  const adminConsole = createAdminConsole(async () =>
+    account ? callbacks.refresh(account) : false
+  )
 
   // ---------- 右上角：昵称、管理员标记、管理后台、退出 ----------
   const chip = el('div', '', 'account-chip')

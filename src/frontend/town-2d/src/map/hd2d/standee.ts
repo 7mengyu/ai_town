@@ -60,9 +60,13 @@ export function standee(
     shader.vertexShader = shader.vertexShader.replace(
       '#include <project_vertex>',
       `#include <project_vertex>
+  mat4 standModel = modelMatrix;
+  #ifdef USE_INSTANCING
+    standModel *= instanceMatrix;
+  #endif
   ${uprightDepth(
-    'modelMatrix * vec4(transformed.x, 0.0, transformed.z, 1.0)',
-    'length((modelMatrix * vec4(0.0, transformed.y, 0.0, 0.0)).xyz)'
+    'standModel * vec4(transformed.x, 0.0, transformed.z, 1.0)',
+    'length((standModel * vec4(0.0, transformed.y, 0.0, 0.0)).xyz)'
   )}`
     )
   }
@@ -85,6 +89,35 @@ export function standee(
   // 投影用的深度材质只挂在 customDepthMaterial 上，遍历场景时找不到，跟着主材质一起释放
   m.addEventListener('dispose', () => depth.dispose())
   return mesh
+}
+
+export interface TreePlacement {
+  x: number
+  y: number
+  scale: number
+}
+
+/** 同贴图的树共用一次绘制，实例矩阵保留各自位置与尺寸；转动镜头时统一更新朝向。 */
+export function standeeBatch(map: THREE.Texture, places: readonly TreePlacement[], tilt: Tilt) {
+  const source = standee(map)
+  const mesh = new THREE.InstancedMesh(source.geometry, source.material, places.length)
+  mesh.castShadow = source.castShadow
+  mesh.receiveShadow = source.receiveShadow
+  mesh.customDepthMaterial = source.customDepthMaterial
+  const transform = new THREE.Object3D()
+  const setTilt = (view: Tilt) => {
+    places.forEach(({ x, y, scale }, index) => {
+      stand(transform, x, y, view)
+      transform.scale.setScalar(scale)
+      transform.updateMatrix()
+      mesh.setMatrixAt(index, transform.matrix)
+    })
+    mesh.instanceMatrix.needsUpdate = true
+    mesh.computeBoundingBox()
+    mesh.computeBoundingSphere()
+  }
+  setTilt(tilt)
+  return { mesh, setTilt }
 }
 
 /** 立牌立在地图点 (x, y) 上，按俯角转向镜头；toward 是朝镜头方向挪的世界单位 */

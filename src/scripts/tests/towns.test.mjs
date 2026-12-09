@@ -195,7 +195,8 @@ test('saved towns open in isolated worlds, come back after a restart, and are de
     assert.equal(typeof closed.progress.weather, 'string')
     const reopened = await m.api(`/${a.id}/open`, {})
     assert.equal(reopened.worldId, a.worldId)
-    assert.notEqual(reopened.endpoint, restored.endpoint)
+    // 单端口代理地址可以保持不变；重新打开应换掉关镇凭证，避免旧页面关闭新会话。
+    assert.notEqual(reopened.lease, restored.lease)
     restored = reopened
     await query(restored, { type: 'reset_world', request_id: 'reset-world' }, 'world_reset')
     const afterReset = (await query(restored, { type: 'get_world_settings' }, 'world_settings'))

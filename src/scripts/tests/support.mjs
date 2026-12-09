@@ -6,6 +6,7 @@ import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { generate } from '../mapgen/generate.mjs'
+import { resolveWorldEndpoint } from '../../frontend/town-shared/src/endpoint.ts'
 export const root = fileURLToPath(new URL('../../', import.meta.url))
 export const read = (relative) => JSON.parse(readFileSync(path.join(root, relative), 'utf8'))
 export const library = read('data/mapgen/templates.json')
@@ -13,7 +14,11 @@ export const contours = read('data/mapgen/contours.json')
 export const definitions = read('data/props/core/definitions.json')
 export const gen = (spec, options) => generate(spec, library, contours, definitions, options)
 const binary = (name) =>
-  path.join(root, 'target/debug', name + (process.platform === 'win32' ? '.exe' : ''))
+  path.join(
+    process.env.CARGO_TARGET_DIR ?? path.join(root, 'target'),
+    'debug',
+    name + (process.platform === 'win32' ? '.exe' : '')
+  )
 // 用 Rust 的 town-map validate 校验一份地图，返回子进程结果。
 export function townMap(document) {
   return spawnSync(binary('town-map'), ['validate'], {
@@ -130,6 +135,9 @@ export async function startManager(
     })
     const data = await r.json()
     if (!r.ok) throw Error(data.error)
+    // Node 测试没有页面 origin；与实际前端共用单端口世界地址解析。
+    if (typeof data.endpoint === 'string')
+      data.endpoint = resolveWorldEndpoint(data.endpoint, origin)
     return data
   }
   return {

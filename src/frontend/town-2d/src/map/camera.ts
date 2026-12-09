@@ -112,7 +112,7 @@ export class MapCamera {
     private svg: SVGSVGElement,
     private container: HTMLElement,
     initialView: number[],
-    private onZoom: (zoom: number) => void,
+    private onZoom: (zoom: number, resized: boolean) => void,
     private onVillagerClick: (id: string) => void,
     private onPropClick: (id: string) => void = () => {},
     private onPromptClick: (id: string) => void = () => {},
@@ -127,7 +127,7 @@ export class MapCamera {
     this.resize = new ResizeObserver(() => {
       if (!container.clientWidth || !container.clientHeight) return
       this.scale = this.fitted ? this.fitScale() : this.levels()[this.indexOf(this.scale)]
-      this.applyViewBox()
+      this.applyViewBox(true)
     })
     this.resize.observe(container)
   }
@@ -669,7 +669,7 @@ export class MapCamera {
   }
 
   /** 视口宽高与容器的设备像素成整数比，左上角对齐到一个设备像素，地图像素就落在设备像素格上 */
-  private applyViewBox() {
+  private applyViewBox(resized = false) {
     const [w, h] = this.viewSize()
     const unit = PIXEL / this.scale
     const snap = (v: number, u: number) =>
@@ -685,7 +685,7 @@ export class MapCamera {
     this.detailVisible =
       z >= (this.detailVisible ? MapCamera.DETAIL_EXIT_ZOOM : MapCamera.DETAIL_ZOOM)
     this.svg.classList.toggle('zoom-detail', this.detailVisible)
-    this.onZoom(z)
+    this.onZoom(z, resized)
     this.zoomValue.textContent = `${Math.round(z * 100)}%`
     this.zoomReadout.classList.toggle('on', !this.fitted)
     const i = this.indexOf(this.scale)

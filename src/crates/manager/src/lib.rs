@@ -13,8 +13,8 @@ mod members;
 mod positions;
 mod routes;
 pub mod storage;
-mod ws;
 mod world_proxy;
+mod ws;
 
 use error::ApiError;
 use hosts::Hosts;

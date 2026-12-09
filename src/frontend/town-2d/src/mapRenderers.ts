@@ -2,6 +2,7 @@ import type { GameMap } from 'town-shared/gameMap'
 import type { MapDocument } from 'town-shared/mapDocument'
 import { dataFromDocument } from './assets'
 import type { Ground } from './map/pixel/terrain'
+import { prepareGround } from './map/pixel/prepareGround'
 import { TownMap } from './render'
 
 export function assertHd2dDocument(document: MapDocument) {
@@ -14,6 +15,8 @@ export function assertHd2dDocument(document: MapDocument) {
 }
 
 export interface TownMapSetup {
+  /** 切换地图或离开页面时停止准备，过期结果不创建场景。 */
+  signal?: AbortSignal
   /** 有它才把运行期道具坐标交给小镇服务保存 */
   persistence?: { townId: string; mapHash: string }
   /** 非致命问题（坐标保存失败）的提示 */
@@ -52,5 +55,14 @@ export async function createMapRenderer(
   setup: TownMapSetup = {}
 ): Promise<GameMap> {
   assertHd2dDocument(document)
-  return createTownMap(document, container, setup)
+  setup.signal?.throwIfAborted()
+  const data = setup.data ?? dataFromDocument(document)
+  const ground =
+    setup.ground ??
+    (await prepareGround(data.atlas, data.theme, {
+      hash: document.content_hash,
+      signal: setup.signal,
+    }))
+  setup.signal?.throwIfAborted()
+  return createTownMap(document, container, { ...setup, data, ground })
 }

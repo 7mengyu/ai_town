@@ -1,11 +1,15 @@
-//! 世界成员与邀请码（T2.2）：邀请码生成、重置后旧码作废、凭码加入（幂等）、成员与邀请码落盘重启仍在、
-//! 管理员指派房主后房主的权限。真实进程、临时目录，不启动世界、不读用户数据和密钥。
+//! 世界成员与邀请码的集成测试。使用真实进程和临时目录，在线移出用例启动正式 host 和固定回复模型。
 mod common;
 
 use common::{Manager, SECRET};
 use serde_json::{json, Value};
-use std::fs;
-use std::path::Path;
+use std::io::ErrorKind;
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use std::{env, fs};
+use tungstenite::error::ProtocolError;
+use tungstenite::{Error as SocketError, HandshakeError, Message, WebSocket};
 
 const ADMIN: &str = "admin";
 const ADMIN_PASS: &str = "admin-pass-123";
@@ -147,6 +151,336 @@ fn join(manager: &Manager, user: &str, code: &str) -> (u16, Value) {
         &json!({ "code": code }),
         Some(user),
     )
+}
+
+fn remove_member(manager: &Manager, town: &str, actor: &str, body: Value) -> (u16, Value) {
+    call(
+        manager,
+        "POST",
+        &format!("/api/towns/{town}/members/remove"),
+        &body,
+        Some(actor),
+    )
+}
+
+#[test]
+fn owner_removes_only_this_town_membership_and_invite_allows_rejoining() {
+    let manager = admin_manager("members-remove");
+    let (admin, _) = admin_login(&manager);
+    let (owner, owner_id) = register_player(
+        &manager,
+        &new_code(&manager, &admin),
+        "xiaomei",
+        "player-pass-1",
+    );
+    let (player, player_id) = register_player(
+        &manager,
+        &new_code(&manager, &admin),
+        "xiaolan",
+        "player-pass-2",
+    );
+    let (status, body) = call(
+        &manager,
+        "POST",
+        &format!("/api/admin/towns/{TOWN}/owner"),
+        &json!({ "user_id": owner_id }),
+        Some(&admin),
+    );
+    assert_eq!(status, 200, "{body}");
+
+    let (status, body) = invite(&manager, &owner);
+    assert_eq!(status, 200, "{body}");
+    let code = body["code"].as_str().unwrap();
+    assert_eq!(join(&manager, &player, code).0, 200);
+    assert_eq!(join(&manager, &admin, code).0, 200);
+    let (status, body) = call(
+        &manager,
+        "GET",
+        "/api/towns/spring-valley/invite",
+        &json!({}),
+        Some(&admin),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        join(&manager, &player, body["code"].as_str().unwrap()).0,
+        200
+    );
+
+    let home = manager.dir.join("home");
+    let save = home.join("towns").join(TOWN).join("world.json");
+    let characters = save.with_file_name("characters.json");
+    fs::write(&save, r#"{"world":{"actors":{"resident-a":{}}}}"#).unwrap();
+    fs::write(
+        &characters,
+        json!({"characters": [{"user": player_id, "resident_id": "resident-a",
+            "template_id": "template-a", "name": "阿甲", "created_at": 42}]})
+        .to_string(),
+    )
+    .unwrap();
+    let untouched = [
+        home.join("users.json"),
+        home.join("towns/spring-valley/members.json"),
+        save,
+        characters,
+    ];
+    let original_bytes = untouched.each_ref().map(|path| fs::read(path).unwrap());
+    let (status, before) = members(&manager, &owner);
+    assert_eq!(status, 200, "{before}");
+    assert_eq!(before["members"][1]["user"], player_id);
+
+    let target = json!({ "user_id": player_id });
+    assert_eq!(
+        remove_member(&manager, TOWN, &owner, target.clone()),
+        (200, json!({ "ok": true }))
+    );
+    let (status, after) = members(&manager, &owner);
+    assert_eq!(status, 200, "{after}");
+    assert_eq!(after["owner"], owner_id);
+    assert_eq!(
+        after["members"],
+        json!([before["members"][0], before["members"][2]])
+    );
+    assert_eq!(
+        untouched.each_ref().map(|path| fs::read(path).unwrap()),
+        original_bytes
+    );
+    assert_eq!(remove_member(&manager, TOWN, &owner, target).0, 404);
+    let (status, body) = call(
+        &manager,
+        "POST",
+        &format!("/api/towns/{TOWN}/open"),
+        &json!({}),
+        Some(&player),
+    );
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(
+        join(&manager, &player, code),
+        (200, json!({ "world_id": TOWN }))
+    );
+    let (status, after_rejoin) = members(&manager, &owner);
+    assert_eq!(status, 200, "{after_rejoin}");
+    assert_eq!(after_rejoin["members"][2]["user"], player_id);
+}
+
+#[test]
+fn remove_member_rejects_bad_requests_and_protects_owner_and_admin() {
+    let manager = admin_manager("members-remove-rejected");
+    let (admin, admin_id) = admin_login(&manager);
+    let (_, owner_id) = register_player(
+        &manager,
+        &new_code(&manager, &admin),
+        "xiaomei",
+        "player-pass-1",
+    );
+    let (player, player_id) = register_player(
+        &manager,
+        &new_code(&manager, &admin),
+        "xiaolan",
+        "player-pass-2",
+    );
+    let (status, body) = call(
+        &manager,
+        "POST",
+        &format!("/api/admin/towns/{TOWN}/owner"),
+        &json!({ "user_id": owner_id }),
+        Some(&admin),
+    );
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = invite(&manager, &admin);
+    assert_eq!(status, 200, "{body}");
+    let code = body["code"].as_str().unwrap();
+    assert_eq!(join(&manager, &player, code).0, 200);
+    assert_eq!(join(&manager, &admin, code).0, 200);
+
+    let path = manager
+        .dir
+        .join("home/towns")
+        .join(TOWN)
+        .join("members.json");
+    let before = fs::read(&path).unwrap();
+    for (town, actor, target, expected) in [
+        (TOWN, "no-login", json!({ "user_id": player_id }), 401),
+        (TOWN, player.as_str(), json!({ "user_id": player_id }), 403),
+        (TOWN, admin.as_str(), json!({ "user_id": owner_id }), 409),
+        (TOWN, admin.as_str(), json!({ "user_id": admin_id }), 403),
+        (TOWN, admin.as_str(), json!({}), 400),
+        (TOWN, admin.as_str(), json!({ "user_id": " " }), 400),
+        (TOWN, admin.as_str(), json!({ "user_id": 42 }), 400),
+        (
+            "missing-town",
+            admin.as_str(),
+            json!({ "user_id": player_id }),
+            404,
+        ),
+    ] {
+        let (status, body) = remove_member(&manager, town, actor, target.clone());
+        assert_eq!(status, expected, "{town}, {target}: {body}");
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+}
+
+fn world_settings(socket: &mut WebSocket<TcpStream>) -> Value {
+    socket
+        .send(Message::Text(
+            json!({ "type": "get_world_settings" }).to_string(),
+        ))
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        assert!(!remaining.is_zero(), "世界未响应设置查询");
+        socket.get_ref().set_read_timeout(Some(remaining)).unwrap();
+        if let Message::Text(text) = socket.read().expect("应能继续读取已建立的连接") {
+            let body: Value = serde_json::from_str(&text).unwrap();
+            if body["type"] == "world_settings" {
+                return body;
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires building the workspace host binary alongside town-manager"]
+fn removing_online_member_closes_only_their_connection_and_rejects_the_old_token() {
+    let host = env::var_os("TOWN_TEST_HOST")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_BIN_EXE_town-manager"))
+                .with_file_name(format!("host{}", env::consts::EXE_SUFFIX))
+        });
+    let host = host
+        .canonicalize()
+        .expect("请先构建真实 host 或设置 TOWN_TEST_HOST");
+    let config = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config");
+    let manager = Manager::start_full(
+        "members-remove-online",
+        json!({
+            "needs_rules_path": config.join("needs_rules.json").canonicalize().unwrap(),
+            "weather_rules_path": config.join("weather_rules.json").canonicalize().unwrap(),
+        }),
+        &ADMIN_ENV,
+        Some(&host),
+        &["--mock-llm"],
+    );
+    let (admin, _) = admin_login(&manager);
+    let (owner, owner_id) = register_player(
+        &manager,
+        &new_code(&manager, &admin),
+        "xiaomei",
+        "player-pass-1",
+    );
+    let (player, player_id) = register_player(
+        &manager,
+        &new_code(&manager, &admin),
+        "xiaolan",
+        "player-pass-2",
+    );
+    let (status, body) = call(
+        &manager,
+        "POST",
+        &format!("/api/admin/towns/{TOWN}/owner"),
+        &json!({ "user_id": owner_id }),
+        Some(&admin),
+    );
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = invite(&manager, &owner);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        join(&manager, &player, body["code"].as_str().unwrap()).0,
+        200
+    );
+
+    let open = |user| {
+        let (status, body) = call(
+            &manager,
+            "POST",
+            &format!("/api/towns/{TOWN}/open"),
+            &json!({}),
+            Some(user),
+        );
+        if status != 200 {
+            let log =
+                fs::read_to_string(manager.dir.join("home/towns").join(TOWN).join("host.log"));
+            panic!("真实 host 开镇失败，HTTP {status}: {body}; {log:?}");
+        }
+        body
+    };
+    let connect = |opened: &Value| {
+        let stream = TcpStream::connect(("127.0.0.1", manager.port)).unwrap();
+        let timeout = Some(Duration::from_secs(5));
+        stream.set_read_timeout(timeout).unwrap();
+        stream.set_write_timeout(timeout).unwrap();
+        let endpoint = opened["endpoint"].as_str().unwrap();
+        tungstenite::client(format!("ws://127.0.0.1:{}{endpoint}", manager.port), stream)
+    };
+    let owner_opened = open(&owner);
+    let player_opened = open(&player);
+    let (mut owner_socket, _) = connect(&owner_opened).expect("房主应能连接真实 host");
+    let (mut player_socket, _) = connect(&player_opened).expect("普通成员应能连接真实 host");
+    let world_id = &owner_opened["worldId"];
+    assert!(world_id.is_string());
+    assert_eq!(
+        &world_settings(&mut player_socket)["state"]["world_id"],
+        world_id
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    assert_eq!(
+        remove_member(&manager, TOWN, &admin, json!({ "user_id": player_id })),
+        (200, json!({ "ok": true }))
+    );
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        assert!(!remaining.is_zero(), "移出成员后 5 秒内仍未断线");
+        player_socket
+            .get_ref()
+            .set_read_timeout(Some(remaining))
+            .unwrap();
+        match player_socket.read() {
+            Ok(Message::Close(_))
+            | Err(
+                SocketError::ConnectionClosed
+                | SocketError::Protocol(ProtocolError::ResetWithoutClosingHandshake),
+            ) => break,
+            Err(SocketError::Io(error))
+                if matches!(
+                    error.kind(),
+                    ErrorKind::ConnectionReset
+                        | ErrorKind::ConnectionAborted
+                        | ErrorKind::UnexpectedEof
+                ) =>
+            {
+                break
+            }
+            Ok(_) => {}
+            Err(error) => panic!("未观察到成员断线：{error}"),
+        }
+    }
+    assert!(Instant::now() <= deadline, "成员断线超过 5 秒");
+    match connect(&player_opened) {
+        // 网关先升级浏览器连接，真实 host 拒绝令牌后，网关立即发送 Close。
+        Ok((mut rejected, _)) => assert!(
+            matches!(rejected.read(), Ok(Message::Close(_))),
+            "旧令牌重连时，网关应在转发任何世界数据前关闭连接"
+        ),
+        Err(HandshakeError::Failure(SocketError::Http(response))) => {
+            assert_eq!(response.status(), 403)
+        }
+        _ => panic!("旧令牌重连应被拒绝"),
+    }
+    assert_eq!(
+        &world_settings(&mut owner_socket)["state"]["world_id"],
+        world_id
+    );
+
+    let (status, body) = call(
+        &manager,
+        "POST",
+        &format!("/api/towns/{TOWN}/close"),
+        &json!({}),
+        Some(&owner),
+    );
+    assert_eq!(status, 200, "{body}");
 }
 
 #[test]

@@ -15,24 +15,36 @@ export async function startGame(
     connection: (events: ConnectionEvents) => GameConnection
   }
 ) {
-  const doc = replay?.document ?? (await loadDocument(selectedMap.id, selectedMap.mapHash))
-  const data = dataFromDocument(doc)
-  const map = await createMapRenderer(doc, $('map'), {
-    persistence: replay ? undefined : { townId: selectedMap.id, mapHash: selectedMap.mapHash },
-    data,
-  })
-  const shell = startGameShell(selectedMap, map, data.topology, data.decorate, {
-    musicWorld: musicWorldOf(data.theme.id, doc.generation?.spec?.settlement),
-    connection: replay?.connection,
-    worldview: doc.worldview,
-  })
-  window.addEventListener(
-    'pagehide',
-    () => {
+  const control = new AbortController()
+  let dispose: (() => void) | undefined
+  const leave = () => {
+    control.abort()
+    dispose?.()
+  }
+  window.addEventListener('pagehide', leave, { once: true })
+  try {
+    const doc = replay?.document ?? (await loadDocument(selectedMap.id, selectedMap.mapHash))
+    control.signal.throwIfAborted()
+    const data = dataFromDocument(doc)
+    const map = await createMapRenderer(doc, $('map'), {
+      persistence: replay ? undefined : { townId: selectedMap.id, mapHash: selectedMap.mapHash },
+      data,
+      signal: control.signal,
+    })
+    dispose = () => map.dispose()
+    const shell = startGameShell(selectedMap, map, data.topology, data.decorate, {
+      musicWorld: musicWorldOf(data.theme.id, doc.generation?.spec?.settlement),
+      connection: replay?.connection,
+      worldview: doc.worldview,
+    })
+    dispose = () => {
       shell.dispose()
       map.dispose()
-    },
-    { once: true }
-  )
-  return map
+    }
+    return map
+  } catch (error) {
+    dispose?.()
+    window.removeEventListener('pagehide', leave)
+    throw error
+  }
 }

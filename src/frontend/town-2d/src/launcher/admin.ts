@@ -1,4 +1,4 @@
-// 管理后台（仅管理员）：用户与注册码、世界的房主指派和邀请码。提交的改动都走 /api/admin
+// 管理后台（仅管理员）：用户与注册码、世界成员和邀请码。提交的改动都走 /api/admin
 // 与 /api/towns 的管理接口，服务端独立校验管理员身份；这里只负责把结果画出来。
 import { button, el } from 'town-shared/dom'
 import { errorText } from 'town-shared/format'
@@ -13,6 +13,7 @@ import {
   type LibraryEditor,
 } from './libraryLogic'
 import { showOperationFeedback } from './operationFeedback'
+import { createInvitePanel } from './invite'
 import './account.css'
 
 interface UserEntry {
@@ -44,7 +45,8 @@ interface LockEntry {
   locked_until: number
 }
 
-export function createAdminConsole() {
+export function createAdminConsole(onWorldReset?: () => Promise<void | boolean>) {
+  const invitePanel = createInvitePanel()
   const dialog = el('dialog', '', 'admin-console')
   dialog.setAttribute('aria-labelledby', 'admin-console-title')
   const head = el('header', '', 'admin-head')
@@ -74,10 +76,11 @@ export function createAdminConsole() {
   const deletingCodes = new Set<string>()
   let towns: TownEntry[] = []
   let templates: ResidentTemplate[] = []
-  let details = new Map<string, MemberList | null>()
+  let worldRows = new Map<string, ReturnType<typeof createWorldRow>>()
   let locks: LockEntry[] = []
+  let loadRevision = 0
 
-  async function load() {
+  async function load(revision: number) {
     const [userList, codeList, townList, libraryList, lockList] = await Promise.all([
       request<{ users: UserEntry[] }>('/api/admin/users'),
       request<{ codes: CodeEntry[] }>('/api/admin/codes'),
@@ -85,18 +88,14 @@ export function createAdminConsole() {
       request<{ templates: ResidentTemplate[] }>('/api/admin/library'),
       request<{ locks: LockEntry[] }>('/api/admin/locks'),
     ])
+    if (revision !== loadRevision) return
     users = userList.users
     codes = codeList.codes.filter((code) => !deletedCodes.has(code.code))
     towns = townList.towns
     templates = libraryList.templates
     locks = lockList.locks
-    const members = await Promise.all(
-      towns.map((town) =>
-        request<MemberList>(`/api/towns/${encodeURIComponent(town.id)}/members`).catch(() => null)
-      )
-    )
-    details = new Map(towns.map((town, index) => [town.id, members[index] ?? null]))
     render()
+    await Promise.all([...worldRows.values()].map((world) => world.refresh()))
   }
 
   async function act(run: () => Promise<string>, reloadAfter = true) {
@@ -112,12 +111,25 @@ export function createAdminConsole() {
   }
 
   async function reload() {
+    const revision = ++loadRevision
     try {
-      await load()
-      refreshError.textContent = ''
+      await load(revision)
+      if (revision === loadRevision) refreshError.textContent = ''
     } catch (error) {
-      refreshError.textContent = `列表刷新失败，请关闭并重新打开管理后台重试。${errorText(error)}`
+      if (revision === loadRevision) {
+        refreshError.textContent = `列表刷新失败，请关闭并重新打开管理后台重试。${errorText(error)}`
+      }
     }
+  }
+
+  async function refreshWorlds() {
+    // 重置之后的读取取代此前的后台列表请求，旧快照不能覆盖新世界状态。
+    const revision = ++loadRevision
+    const next = await request<{ towns: TownEntry[] }>('/api/towns')
+    if (revision !== loadRevision) return false
+    towns = next.towns
+    renderWorlds()
+    return true
   }
 
   function userName(id: string | null | undefined) {
@@ -327,63 +339,346 @@ export function createAdminConsole() {
 
   function renderWorlds() {
     const list = el('div', '', 'admin-list')
+    const nextRows = new Map<string, ReturnType<typeof createWorldRow>>()
     for (const town of towns) {
-      const row = el('div', '', 'admin-row admin-world')
-      const info = el('div', '', 'admin-who')
-      const detail = details.get(town.id)
-      info.append(el('b', town.name), el('span', town.id, 'admin-note'))
-      info.append(el('span', `${detail?.members.length ?? 0} 名成员`, 'admin-note'))
-      const actions = el('div', '', 'admin-actions')
-      const owner = el('select')
-      owner.setAttribute('aria-label', `为${town.name}指派房主`)
-      owner.append(new Option('未指派', ''))
-      for (const user of users) {
-        if (user.disabled && user.id !== detail?.owner) continue
-        owner.append(new Option(user.nickname, user.id, false, user.id === detail?.owner))
-      }
-      actions.append(
-        owner,
-        button('指派房主', () => {
-          const userId = owner.value
-          void act(async () => {
-            await request(`/api/admin/towns/${encodeURIComponent(town.id)}/owner`, {
-              method: 'POST',
-              body: { user_id: userId || null },
-            })
-            return userId
-              ? `已指派“${userName(userId)}”为“${town.name}”的房主`
-              : `已撤销“${town.name}”的房主`
-          })
-        }),
-        button(
-          '查看邀请码',
-          () =>
-            void act(async () => {
-              const { code } = await request<{ code: string }>(
-                `/api/towns/${encodeURIComponent(town.id)}/invite`
-              )
-              return `“${town.name}”的邀请码：${code}`
-            })
-        ),
-        button('重置邀请码', () => {
-          if (!window.confirm(`重置“${town.name}”的邀请码？旧邀请码会立刻失效。`)) return
-          void act(async () => {
-            const { code } = await request<{ code: string }>(
-              `/api/towns/${encodeURIComponent(town.id)}/invite/reset`,
-              { method: 'POST', body: {} }
-            )
-            return `“${town.name}”的新邀请码：${code}`
-          })
-        })
-      )
-      row.append(info, actions)
-      list.append(row)
+      const world = worldRows.get(town.id) ?? createWorldRow(town)
+      world.update(town)
+      list.append(world.row)
+      nextRows.set(town.id, world)
     }
+    worldRows = nextRows
     worldsSection.replaceChildren(
       el('h2', '世界'),
-      el('p', '管理员看得到服务器上的全部世界，可指派房主、查看与重置邀请码。', 'admin-hint'),
+      el('p', '展开成员可查看加入时间、指派房主或移出成员。玩家可通过邀请码加入。', 'admin-hint'),
       list
     )
+  }
+
+  function createWorldRow(town: TownEntry) {
+    const id = encodeURIComponent(town.id)
+    const membersPath = `/api/towns/${id}/members`
+    const ownerPath = `/api/admin/towns/${id}/owner`
+    let detail: MemberList | undefined
+    let expanded = false
+    let loading = false
+    let busy = false
+    let readRevision = 0
+    let loadError: string | null = null
+    let writeSuccess = ''
+    let resetting = false
+    let refreshingReset = false
+
+    const row = el('div', '', 'admin-row admin-world')
+    const name = el('b', town.name)
+    const info = el('div', '', 'admin-who admin-actions')
+    const toggle = button(
+      '',
+      () => {
+        expanded = !expanded
+        sync()
+      },
+      'admin-member-toggle'
+    )
+    const panel = el('div', '', 'admin-member-panel')
+    panel.id = `admin-town-members-${id}`
+    toggle.setAttribute('aria-controls', panel.id)
+    info.append(name, el('span', town.id, 'admin-note'), toggle)
+
+    const actions = el('div', '', 'admin-actions')
+    const owner = el('select')
+    owner.onchange = sync
+    const assign = button('指派房主', () => assignOwner(owner.value || null))
+    const invite = button('查看邀请码', () => {
+      if (!busy) invitePanel.open(town)
+    })
+    const reset = button(
+      '重置世界',
+      () => {
+        if (busy) return
+        resetForm.hidden = !resetForm.hidden
+        resetName.value = ''
+        sync()
+        if (!resetForm.hidden) resetName.focus()
+      },
+      'admin-danger'
+    )
+    actions.append(owner, assign, invite, reset)
+
+    const resetForm = el('form', '', 'admin-world-reset')
+    resetForm.hidden = true
+    const resetHint = el(
+      'p',
+      '此操作不可撤销。清空所有村民及其行动、目标、记忆、对话和用量，回到第 1 天 07:00 并暂停。保留地图、模型配置、角色库、成员和房主；预制小镇需重新完成开局。',
+      'admin-hint'
+    )
+    const resetLabel = el('label')
+    const resetName = el('input')
+    resetName.value = ''
+    resetName.autocomplete = 'off'
+    resetName.oninput = sync
+    resetLabel.append(resetName)
+    const resetActions = el('div', '', 'admin-actions')
+    const resetCancel = button('取消', () => {
+      if (busy) return
+      resetForm.hidden = true
+      resetName.value = ''
+      reset.focus()
+      sync()
+    })
+    const resetSubmit = el('button', '确认重置', 'admin-danger')
+    resetSubmit.type = 'submit'
+    const resetStatus = el('p', '', 'admin-reset-status')
+    resetStatus.setAttribute('role', 'status')
+    const retryResetRefresh = button('重试刷新', () => {
+      if (!busy) void refreshAfterReset()
+    })
+    retryResetRefresh.hidden = true
+    const resetResult = el('div', '', 'admin-reset-result')
+    resetResult.hidden = true
+    resetResult.append(resetStatus, retryResetRefresh)
+    resetActions.append(resetCancel, resetSubmit)
+    resetForm.append(resetHint, resetLabel, resetActions)
+    resetForm.onsubmit = (event) => {
+      event.preventDefault()
+      if (busy || resetName.value.trim() !== town.name) return
+      busy = true
+      resetting = true
+      resetResult.hidden = false
+      retryResetRefresh.hidden = true
+      resetStatus.textContent = '正在重置世界并保存，请稍候…'
+      sync()
+      void request(`/api/admin/towns/${id}/reset-world`, {
+        method: 'POST',
+        body: { town_name: resetName.value.trim() },
+      })
+        .then(async () => {
+          resetForm.hidden = true
+          resetName.value = ''
+          resetting = false
+          await refreshAfterReset()
+        })
+        .catch((error) => {
+          resetStatus.textContent = `重置失败：${errorText(error)}`
+          showOperationFeedback(errorText(error), 'error')
+        })
+        .finally(() => {
+          resetting = false
+          busy = false
+          sync()
+        })
+    }
+
+    async function refreshAfterReset() {
+      busy = true
+      refreshingReset = true
+      retryResetRefresh.hidden = true
+      resetStatus.textContent = `已重置“${town.name}”并暂停，正在刷新列表…`
+      sync()
+      const results = await Promise.allSettled([refreshWorlds(), onWorldReset?.()])
+      const errors = results.flatMap((result, index) => {
+        if (result.status === 'rejected') return [errorText(result.reason)]
+        return result.value === false ? [index === 0 ? '后台世界列表未更新' : '选镇列表未更新'] : []
+      })
+      if (errors.length) {
+        resetStatus.textContent = `已重置“${town.name}”并暂停，但列表刷新失败：${errors.join('；')}。可重试刷新，无需再次重置。`
+        retryResetRefresh.hidden = false
+        showOperationFeedback(resetStatus.textContent, 'error')
+      } else {
+        resetStatus.textContent = `已重置“${town.name}”并暂停，列表已刷新；请重新添加角色。`
+        showOperationFeedback(resetStatus.textContent)
+      }
+      refreshingReset = false
+      busy = false
+      sync()
+    }
+
+    const notice = el('p', '', 'admin-status')
+    notice.setAttribute('role', 'status')
+    const retry = button('重试', () => {
+      if (loading || busy) return
+      if (document.activeElement === retry) toggle.focus()
+      void refresh()
+    })
+    const retryActions = el('div', '', 'admin-actions')
+    retryActions.append(retry)
+    const members = el('ul', '', 'admin-member-list')
+    const memberButtons: HTMLButtonElement[] = []
+    panel.append(notice, retryActions, members)
+    row.append(info, actions, resetForm, resetResult, panel)
+
+    function sync() {
+      const count =
+        loadError !== null ? '成员加载失败' : detail ? `${detail.members.length} 人` : '加载中'
+      toggle.textContent = `${expanded ? '收起' : '展开'}成员 · ${count}`
+      toggle.setAttribute('aria-expanded', String(expanded))
+      panel.hidden = !expanded
+
+      const unavailable = busy || loadError !== null || !detail
+      const controls = [owner, assign, ...memberButtons]
+      if (unavailable && controls.some((control) => control === document.activeElement)) {
+        toggle.focus()
+      }
+      for (const control of controls) control.disabled = unavailable
+      assign.disabled = unavailable || (owner.value || null) === detail?.owner
+      invite.disabled = busy
+      reset.disabled = busy
+      resetName.disabled = busy
+      resetCancel.disabled = busy
+      resetSubmit.disabled = busy || resetName.value.trim() !== town.name
+      resetSubmit.textContent = resetting ? '正在重置…' : '确认重置'
+      retryResetRefresh.disabled = refreshingReset
+      row.setAttribute('aria-busy', String(busy))
+      retry.disabled = loading || busy
+      retryActions.hidden = loadError === null
+      notice.classList.toggle('is-bad', loadError !== null)
+      if (loadError !== null) {
+        notice.textContent = `${writeSuccess ? `${writeSuccess}，` : ''}成员加载失败。${loadError}`
+      } else if (loading) {
+        notice.textContent = '正在加载成员…'
+      } else if (busy) {
+        notice.textContent = '正在处理…'
+      } else {
+        notice.textContent = detail?.members.length === 0 ? '暂无成员' : ''
+      }
+    }
+
+    function update(nextTown: TownEntry) {
+      town = nextTown
+      name.textContent = town.name
+      resetName.placeholder = `输入“${town.name}”确认`
+      resetName.setAttribute('aria-label', `输入小镇名“${town.name}”确认重置世界`)
+      owner.setAttribute('aria-label', `为${town.name}指派房主`)
+      owner.replaceChildren(new Option('未指派', ''))
+      for (const user of users) {
+        if (!user.disabled || user.id === detail?.owner) {
+          owner.append(new Option(user.nickname, user.id))
+        }
+      }
+      if (detail?.owner && !users.some((user) => user.id === detail?.owner)) {
+        owner.append(new Option(detail.owner, detail.owner))
+      }
+      owner.value = detail?.owner ?? ''
+
+      if (memberButtons.some((control) => control === document.activeElement)) toggle.focus()
+      memberButtons.length = 0
+      members.replaceChildren()
+      for (const entry of detail?.members ?? []) {
+        const account = users.find((user) => user.id === entry.user)
+        const nickname = account?.nickname ?? entry.user
+        const isOwner = entry.user === detail?.owner
+        const memberRow = el('li', '', 'admin-member-row')
+        const who = el('div', '', 'admin-who')
+        who.append(el('b', nickname), el('span', isOwner ? '房主' : '成员', 'ui-chip'))
+        if (account?.admin) who.append(el('span', '管理员', 'ui-chip ok'))
+        if (account?.disabled) who.append(el('span', '已禁用', 'ui-chip'))
+        const joined = new Date(entry.joined_at * 1000)
+        const localTime =
+          Number.isFinite(entry.joined_at) && entry.joined_at > 0 && !Number.isNaN(joined.getTime())
+            ? joined.toLocaleString('zh-CN')
+            : '未知'
+        who.append(el('span', `加入时间 ${localTime}`, 'admin-note'))
+
+        const manage = el('div', '', 'admin-actions')
+        if (!isOwner && account && !account.disabled) {
+          const promote = button('设为房主', () => assignOwner(entry.user))
+          promote.setAttribute('aria-label', `设为房主：${nickname}`)
+          memberButtons.push(promote)
+          manage.append(promote)
+        }
+        if (isOwner) manage.append(el('span', '请先转交房主', 'admin-note'))
+        if (account?.admin) manage.append(el('span', '管理员拥有全服访问权限', 'admin-note'))
+        if (!isOwner && !account?.admin) {
+          const remove = button(
+            '移出小镇',
+            () => {
+              void write(
+                `${membersPath}/remove`,
+                entry.user,
+                `将“${nickname}”移出“${town.name}”？\n\n该玩家在这个小镇的连接将断开，账号与角色存档会保留。`,
+                `已将“${nickname}”移出“${town.name}”`
+              )
+            },
+            'admin-danger'
+          )
+          remove.setAttribute('aria-label', `移出小镇：${nickname}`)
+          memberButtons.push(remove)
+          manage.append(remove)
+        }
+        memberRow.append(who, manage)
+        members.append(memberRow)
+      }
+      sync()
+    }
+
+    async function refresh(afterWrite = '') {
+      if (busy && !afterWrite) return
+      const revision = ++readRevision
+      loading = true
+      sync()
+      try {
+        const next = await request<MemberList>(membersPath)
+        if (revision !== readRevision) return
+        detail = next
+        loadError = null
+        writeSuccess = ''
+        update(town)
+      } catch (error) {
+        if (revision !== readRevision) return
+        loadError = errorText(error)
+        if (afterWrite) writeSuccess = afterWrite
+      } finally {
+        if (revision === readRevision) {
+          loading = false
+          sync()
+        }
+      }
+    }
+
+    function assignOwner(userId: string | null) {
+      if (userId === detail?.owner) return
+      const nickname = userName(userId)
+      const change = userId
+        ? `将“${nickname}”设为“${town.name}”的房主？`
+        : `撤销“${town.name}”的房主？`
+      void write(
+        ownerPath,
+        userId,
+        detail?.owner ? `${change}\n\n原房主将成为普通成员。` : change,
+        userId ? `已指派“${nickname}”为“${town.name}”的房主` : `已撤销“${town.name}”的房主`
+      )
+    }
+
+    async function write(path: string, userId: string | null, confirm: string, success: string) {
+      if (!detail || loadError !== null || busy || !window.confirm(confirm)) return
+      busy = true
+      sync()
+      try {
+        await request(path, { method: 'POST', body: { user_id: userId } })
+        // 写入后的读取取代在后台刷新时已发出的请求。
+        await refresh(success)
+        if (loadError !== null) {
+          showOperationFeedback(`${success}，成员列表刷新失败，请重试。`, 'error')
+        } else {
+          showOperationFeedback(success)
+        }
+      } catch (error) {
+        showOperationFeedback(errorText(error), 'error')
+      } finally {
+        busy = false
+        sync()
+      }
+    }
+
+    return {
+      row,
+      update,
+      refresh,
+      collapse() {
+        if (!expanded) return
+        expanded = false
+        sync()
+      },
+    }
   }
 
   // ---------- 角色库：管理员维护全局模板，玩家从里面新建自己的角色 ----------
@@ -587,7 +882,10 @@ export function createAdminConsole() {
   return {
     open(account: Account) {
       me = account.id
-      if (!dialog.open) dialog.showModal()
+      if (!dialog.open) {
+        for (const world of worldRows.values()) world.collapse()
+        dialog.showModal()
+      }
       status.textContent = '正在加载…'
       void reload().finally(() => (status.textContent = ''))
     },

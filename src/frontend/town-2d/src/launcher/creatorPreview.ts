@@ -11,13 +11,21 @@ import type { Draft, ParseResult } from './creatorTypes'
 
 // 生成预览：参数或一句话描述 → 后端生成草稿 → 画预览。
 // revision 的用法见 CreatorContext：每一段 await 回来都先核对它，变了就不再动页面。
+const preparations = new WeakMap<CreatorContext, AbortController>()
+
+function abortPreparation(c: CreatorContext) {
+  preparations.get(c)?.abort()
+  preparations.delete(c)
+}
 
 export function abort(c: CreatorContext) {
+  abortPreparation(c)
   c.controller?.abort()
   c.controller = undefined
 }
 
 export function dropPreview(c: CreatorContext) {
+  abortPreparation(c)
   c.previewMap?.dispose()
   c.previewMap = undefined
 }
@@ -131,8 +139,27 @@ export async function showDraft<D extends Draft>(c: CreatorContext<D>, result: D
   c.draft = undefined
   c.saveId = newId()
   c.el('creator-preview').replaceChildren()
-  c.previewMap = await createMapRenderer(result.document, c.el('creator-preview'))
-  if (showingRevision !== c.revision) return
+  const control = new AbortController()
+  preparations.set(c, control)
+  const leave = () => control.abort()
+  window.addEventListener('pagehide', leave, { once: true })
+  let preview
+  try {
+    preview = await createMapRenderer(result.document, c.el('creator-preview'), {
+      signal: control.signal,
+    })
+  } catch (error) {
+    if (control.signal.aborted || showingRevision !== c.revision) return
+    throw error
+  } finally {
+    window.removeEventListener('pagehide', leave)
+    if (preparations.get(c) === control) preparations.delete(c)
+  }
+  if (showingRevision !== c.revision || control.signal.aborted) {
+    preview.dispose()
+    return
+  }
+  c.previewMap = preview
   // 预览是用来查整体路网的：从整图看起，不停在游戏开场的近景
   c.el('creator-preview').querySelector<HTMLButtonElement>('.zoom-readout')?.click()
   c.draft = result

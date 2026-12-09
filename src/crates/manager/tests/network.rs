@@ -295,7 +295,10 @@ fn open_endpoint_is_relative_for_every_origin() {
         let (status, body) = open(&manager, &user, &host);
         assert_eq!(status, 200, "{body}");
         let endpoint = body["endpoint"].as_str().unwrap();
-        assert!(endpoint.starts_with(&format!("/world/{TOWN}?player=")), "{endpoint}");
+        assert!(
+            endpoint.starts_with(&format!("/world/{TOWN}?player=")),
+            "{endpoint}"
+        );
     }
     close_town(&manager, &user, &format!("192.168.1.10:{}", manager.port));
 }

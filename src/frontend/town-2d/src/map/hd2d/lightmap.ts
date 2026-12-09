@@ -397,7 +397,10 @@ export class LightMap {
             #else
               vLightFoot = modelMatrix[3].xz;
             #endif
-            vLightHeight = position.y;`
+            vLightHeight = position.y;
+            #ifdef USE_INSTANCING
+              vLightHeight *= length(instanceMatrix[1].xyz);
+            #endif`
           : `vec4 lightWorld = modelMatrix * vec4(transformed, 1.0);
             vLightFoot = lightWorld.xz;
             vLightHeight = lightWorld.y;

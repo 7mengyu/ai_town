@@ -173,6 +173,57 @@ fn temp_root(name: &str) -> std::path::PathBuf {
 }
 
 #[test]
+fn town_list_reuses_unchanged_maps_and_revalidates_changed_files() {
+    let root = temp_root("list-cache");
+    let storage = manager::storage::Storage::new(root.clone(), root.join("app"));
+    let document = repo_map();
+    storage
+        .create("test-town", &document, &json!({}), None)
+        .unwrap();
+    let start = std::time::Instant::now();
+    let first = storage.list().unwrap();
+    let cold = start.elapsed();
+    let start = std::time::Instant::now();
+    for _ in 0..5 {
+        assert_eq!(storage.list().unwrap(), first);
+    }
+    let warm = start.elapsed() / 5;
+    assert!(
+        warm < cold / 3,
+        "未变化的地图不应每次重新解析和校验：首次 {cold:?}，热请求 {warm:?}"
+    );
+
+    let town = root.join("towns/test-town");
+    fs::write(
+        town.join("world.json"),
+        r#"{"world":{"minutes":2880},"population":{"residents":{}}}"#,
+    )
+    .unwrap();
+    assert_eq!(storage.list().unwrap()[0]["progress"]["day"], 3);
+    manager::storage::write_json(
+        &town.join("creation.json"),
+        &json!({"description":"更新的说明"}),
+    )
+    .unwrap();
+    assert_eq!(storage.list().unwrap()[0]["description"], "更新的说明");
+    fs::write(town.join("map.json"), "{}").unwrap();
+    assert_eq!(
+        storage.list().unwrap()[0]["available"],
+        false,
+        "缓存不能掩盖地图损坏"
+    );
+    fs::write(
+        town.join("map.json"),
+        serde_json::to_vec(&document).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(storage.list().unwrap()[0]["available"], true);
+    storage.remove("test-town", false).unwrap();
+    assert!(storage.list().unwrap().is_empty());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn server_rejects_the_eleventh_world_but_repeated_save_still_succeeds() {
     let root = temp_root("worlds");
     let storage = manager::storage::Storage::new(root.clone(), root.join("app"));

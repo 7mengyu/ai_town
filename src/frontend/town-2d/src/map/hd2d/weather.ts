@@ -192,8 +192,12 @@ void main() { gl_FragColor = vec4(vColor, vAlpha); }`
 
 /** 树冠随风摆的横向位移（世界单位）：根部为 0，越高摆得越多；树和树影共用 */
 /** 风里一根竖着的东西（树冠、旗、草）往旁边挪多少：原地的小摆加上阵风吹过时往下风方向倒 */
-const SWAY = /* glsl */ `(0.35 * sin(uTime * 1.4 + modelMatrix[3].x * 0.013 + modelMatrix[3].z * 0.007)
-    + windGust(modelMatrix[3].xz) * 1.1 * uWindSide)
+const WEATHER_MODEL = /* glsl */ `mat4 weatherModel = modelMatrix;
+#ifdef USE_INSTANCING
+  weatherModel *= instanceMatrix;
+#endif`
+const SWAY = /* glsl */ `(0.35 * sin(uTime * 1.4 + weatherModel[3].x * 0.013 + weatherModel[3].z * 0.007)
+    + windGust(weatherModel[3].xz) * 1.1 * uWindSide)
   * (0.4 + uWind) * position.y * 0.03`
 
 /** 云影、积雪、湿润和摇摆：补进地面、屋顶、树的材质 */
@@ -478,14 +482,15 @@ export class Weather3D {
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
+          ${WEATHER_MODEL}
           // 树冠顶端随风摆，根部不动
           transformed.x += uSway * ${SWAY};`
         )
         .replace(
           '#include <project_vertex>',
           `#include <project_vertex>
-          vWeatherPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
-          vWeatherUp = normalize(mat3(modelMatrix) * objectNormal).y;`
+          vWeatherPos = (weatherModel * vec4(transformed, 1.0)).xyz;
+          vWeatherUp = normalize(mat3(weatherModel) * objectNormal).y;`
         )
       shader.fragmentShader = (
         SHADE_FRAGMENT_HEAD +
@@ -583,6 +588,7 @@ export class Weather3D {
         shader.vertexShader.replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
+          ${WEATHER_MODEL}
           transformed.x += ${SWAY};`
         )
     }

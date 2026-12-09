@@ -661,6 +661,10 @@ pub fn admin_api(app: &App, req: &Request, rest: &str) -> Result<Response, ApiEr
                     return Err(not_found());
                 };
                 return match action {
+                    "reset-world" => {
+                        crate::routes::reset_world(app, id, &actor, &body)?;
+                        ok()
+                    }
                     // 指派房主；user_id 为 null 或空字符串时撤销房主、保留成员关系
                     "owner" => {
                         // 显式 null 或空字符串撤销房主；字段缺失是错误请求，不能当成撤销

@@ -91,7 +91,7 @@ import { PropModels, type ModelPlacement } from './propModels'
 import { colonnadeFront, vaultRoof } from './structures'
 import { lighthouse } from './lighthouse'
 import { dissolvable } from './dissolve'
-import { onStandee, stand, standee, texture } from './standee'
+import { onStandee, stand, standee, standeeBatch, texture, type TreePlacement } from './standee'
 import type { MapTheme } from '../themes/types'
 import {
   effectiveQuality,
@@ -341,6 +341,7 @@ export class HdScene {
   private stands: Stand[] = []
   /** 立牌和挂在立牌上的光：俯角变了按这些函数重新摆 */
   private readonly upright: ((tilt: Tilt) => void)[] = []
+  private readonly treeBatches: THREE.InstancedMesh[] = []
   private readonly center: [number, number]
   /** 当前视野高度（地图单位），决定雾和移轴模糊的强弱 */
   private viewHeight = TILT_SHIFT_VIEW_HEIGHT
@@ -819,6 +820,13 @@ export class HdScene {
     const dt = Math.min(0.1, (t - this.lastTick) / 1000)
     this.lastTick = t
     if (document.hidden || !this.container.clientWidth) return
+    // 模态框操作不需要持续重画背后的选镇预览；保留首帧初始化和关闭后的恢复。
+    if (
+      this.drawn &&
+      this.container.closest('.map-preview') &&
+      document.querySelector('dialog[open]:modal')
+    )
+      return
     if (this.roomsMoving) this.stepRooms(t)
     let changed = fast || this.villagers.active() || this.villagers.pending()
     const weather = this.weather.step(dt, t / 1000, this.day)
@@ -2069,7 +2077,7 @@ export class HdScene {
     terrain: { width: number; height: number; open: Uint8Array },
     seed: number
   ) {
-    const cache = new Map<string, THREE.Texture>()
+    const batches = new Map<string, { map: THREE.Texture; places: TreePlacement[] }>()
     const add = (
       x: number,
       y: number,
@@ -2079,22 +2087,16 @@ export class HdScene {
       scale: number
     ) => {
       const key = `${r}|${variant}|${bush}`
-      if (!cache.has(key))
-        cache.set(key, texture(treeCanvas(r, variant, bush, seed, this.theme.flora)))
-      const mesh = standee(cache.get(key)!, { scale })
-      // 树冠顶上积雪，随风摆；树影跟着摆
-      this.weather.shade(mesh.material as THREE.MeshLambertMaterial, {
-        snow: 1,
-        wet: 0.3,
-        sway: true,
+      if (!batches.has(key))
+        batches.set(key, {
+          map: texture(treeCanvas(r, variant, bush, seed, this.theme.flora)),
+          places: [],
+        })
+      batches.get(key)!.places.push({
+        x: Math.round(x / PIXEL) * PIXEL,
+        y: Math.round(y / PIXEL) * PIXEL,
+        scale,
       })
-      this.lightmap.shade(mesh.material as THREE.Material, 'standee')
-      if (mesh.customDepthMaterial) this.weather.swayShadow(mesh.customDepthMaterial)
-      this.standing(mesh)
-      const sx = Math.round(x / PIXEL) * PIXEL,
-        sy = Math.round(y / PIXEL) * PIXEL
-      this.upright.push((t) => stand(mesh, sx, sy, t))
-      this.scene.add(mesh)
     }
     for (const v of decor.vegetation) {
       if (v.kind === 'grass' || v.kind === 'flowers') continue
@@ -2137,6 +2139,20 @@ export class HdScene {
         add(fromPx(x), fromPx(y), r, Math.floor(random() * 3), bush, 1.3)
         this.contacts.push({ x: fromPx(x), y: fromPx(y), r: r * 1.1, strength: bush ? 0.28 : 0.38 })
       }
+    for (const { map, places } of batches.values()) {
+      const { mesh, setTilt } = standeeBatch(map, places, this.tilt)
+      this.weather.shade(mesh.material as THREE.MeshLambertMaterial, {
+        snow: 1,
+        wet: 0.3,
+        sway: true,
+      })
+      this.lightmap.shade(mesh.material as THREE.Material, 'standee')
+      if (mesh.customDepthMaterial) this.weather.swayShadow(mesh.customDepthMaterial)
+      this.standing(mesh)
+      this.upright.push(setTilt)
+      this.treeBatches.push(mesh)
+      this.scene.add(mesh)
+    }
   }
 
   /** 路过河的桥（见 bridge.ts）：桥身接上天气和灯光；人走上桥按桥面抬高 */
@@ -3086,6 +3102,7 @@ export class HdScene {
 
   dispose() {
     cancelAnimationFrame(this.ticker)
+    for (const batch of this.treeBatches) batch.dispose()
     this.abort.abort()
     this.weather.dispose()
     this.groundSnowMap?.dispose()

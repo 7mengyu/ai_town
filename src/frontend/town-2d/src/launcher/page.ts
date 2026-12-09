@@ -268,14 +268,18 @@ function savedScenery(map: MapEntry): Scenery | undefined {
 // 桌面保留最近两张预览，避免来回切换时重新生成地面和 WebGL 场景；触屏设备只保留一张，控制显存。
 const previews = new Map<string, Preview>()
 let pendingPreview: Preview | undefined
+let preparingPreview: AbortController | undefined
 const previewKey = (map: MapEntry) => (map.mapHash ? `${map.id}:${map.mapHash}` : '')
 function dropPendingPreview() {
+  preparingPreview?.abort()
+  preparingPreview = undefined
   const pending = pendingPreview
   pendingPreview = undefined
   if (!pending) return
   pending.map.dispose()
   pending.host.remove()
 }
+window.addEventListener('pagehide', dropPendingPreview, { once: true })
 function dropPreview(key: string) {
   const preview = previews.get(key)
   if (!preview) return
@@ -465,6 +469,7 @@ async function select(map: MapEntry) {
   const key = previewKey(map)
   showPreview(key)
   if (key && previews.has(key)) {
+    previews.get(key)!.own = savedScenery(map) ?? signatureOf(map.id)
     clearTimeout(coverTimer)
     cover.hidden = true
     finishPreview(map)
@@ -492,11 +497,15 @@ async function select(map: MapEntry) {
     host.className = 'map-preview-scene'
     $('map-preview').append(host)
     let rendered: GameMap
+    const preparation = new AbortController()
+    preparingPreview = preparation
     try {
-      rendered = await createMapRenderer(mapDocument, host)
+      rendered = await createMapRenderer(mapDocument, host, { signal: preparation.signal })
     } catch (error) {
       host.remove()
       throw error
+    } finally {
+      if (preparingPreview === preparation) preparingPreview = undefined
     }
     // 近处虚掉，镇名和明信片压在虚掉的地方；玩家在设定里关了失焦模糊就照关
     if (storedDepthBlur() !== 'off') rendered.setDepthBlur?.('cinema')
@@ -633,9 +642,13 @@ async function buildPrefab(prefab: Prefab) {
   }
 }
 
+let mapListRevision = 0
 async function refresh(id?: string) {
+  const revision = ++mapListRevision
   try {
-    maps = await listMaps()
+    const nextMaps = await listMaps()
+    if (revision !== mapListRevision) return false
+    maps = nextMaps
     // 三组：随应用带的地图、选了就玩某个玩法的剧本（还没生成的也排在这里，选中时才生成）、玩家自己建的。
     // 管理服务按名字的编码排；剧本按登记的顺序，自己建的按拼音，都在这里排
     const groups: [string, HTMLElement[]][] = [
@@ -678,6 +691,7 @@ async function refresh(id?: string) {
     }
     return true
   } catch (error) {
+    if (revision !== mapListRevision) return false
     $('selection-status').textContent = '小镇列表加载失败'
     $('pause-status').textContent = errorText(error)
     $('pause-retry').hidden = false
@@ -1036,6 +1050,8 @@ void installAccount({
     if (!homeSettings) homeSettings = installHomeSettings({ music: launcherMusic }, account.admin)
     $('map-empty').textContent = account.admin ? '还没有可用的小镇。' : '还没有加入任何世界。'
     startCreator(account)
-    if (await refresh(selectId)) showIntro()
+    const loaded = await refresh(selectId)
+    if (loaded) showIntro()
+    return loaded
   },
 })

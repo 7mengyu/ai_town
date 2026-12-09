@@ -1,7 +1,9 @@
 /** 立体场景里地面随俯角倾斜，SVG 视口纵向被压扁；立着的文字和标记按这个比例纵向拉回原样。
  *  平面地图横竖比例一致，返回 1 */
-export function uprightRatio(element: SVGGraphicsElement) {
-  const m = element.getScreenCTM()
+export function uprightRatio(
+  element: SVGGraphicsElement,
+  m: DOMMatrix | null = element.getScreenCTM()
+) {
   return m && m.a && m.d ? Math.abs(m.a / m.d) : 1
 }
 

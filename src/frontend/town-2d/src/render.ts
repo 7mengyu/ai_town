@@ -112,9 +112,10 @@ export class TownMap {
   /** 化身在场或立体场景接手时，标记、文字与提示标签按缩放倍率反向缩放：整图时和观察模式一样大，
    *  放大后沿用人物尺寸比例，名字额外限制为不超过 16 屏幕像素，避免遮住近景。平面观察模式不缩放。 */
   private applyMarkerScale() {
+    const screen = this.svg.getScreenCTM()
     const scaled = this.avatarActive || !!this.hd
     this.svg.classList.toggle('scaled-labels', scaled)
-    const screenScale = Math.abs(this.svg.getScreenCTM()?.a || 1)
+    const screenScale = Math.abs(screen?.a || 1)
     // 名字字号 54 个地图单位：化身模式按人物比例缩小，立体场景固定为 16 屏幕像素
     const fixed = 16 / (54 * screenScale)
     const scale = this.avatarActive
@@ -126,8 +127,7 @@ export class TownMap {
     // 人的名字另算：化身模式放大到中间一档时会缩到 6、7 像素，手机上认不出是谁，最小留 12 像素
     const readable = 12 / (54 * screenScale)
     this.svg.style.setProperty('--name-scale', String(scaled ? Math.max(scale, readable) : scale))
-    this.residents.setBodyHeight(this.hd ? VILLAGER_HEIGHT : undefined)
-    this.residents.setMarkerScale(scale)
+    this.residents.setView(this.hd ? VILLAGER_HEIGHT : undefined, scale, screen)
     this.prompts.setScale(4 * scale)
     this.markerScale = scale
     this.anchorProps()
@@ -512,14 +512,16 @@ export class TownMap {
       this.svg,
       container,
       scene.initialView,
-      (zoom) => {
-        // 平移也会走到这里；只有倍率变了才重新分组
+      (zoom, resized) => {
+        // 平移也会走到这里；只有倍率变了才重新分组，尺寸变了仍要更新屏幕字号。
         const zoomed = zoom !== this.zoom
         this.zoom = zoom
         this.bubbles.setZoom(zoom)
-        this.applyMarkerScale()
-        if (zoomed) this.residents.relayout()
-        this.refreshRooms()
+        if (zoomed || resized) this.applyMarkerScale()
+        // 平移不改变格子细节档，但进入镜头的地点仍会变；复用已算好的细节状态。
+        else if (this.placing && this.placeOverlay)
+          this.placeOverlay.setVisible(this.placeDetailOn ? this.placesInView() : [])
+        this.refreshRooms(false, true)
         this.checkPeek(true)
       },
       (id) => this.onVillagerClick?.(id),
@@ -802,7 +804,7 @@ export class TownMap {
   }
 
   /** 立体场景跟上房子的开合（见 RoomCovers）、村民和道具立牌；fresh 表示刚来了一份名册 */
-  private refreshRooms(fresh = false) {
+  private refreshRooms(fresh = false, cameraOnly = false) {
     const hd = this.hd
     if (!hd) return
     const avatar = this.entries.find((e) => e.member.kind === 'avatar')
@@ -818,6 +820,9 @@ export class TownMap {
       // 摆道具时屋顶全掀开：屋里能放东西的地面和外面的空地一起亮出来
       [this.peek.peeked, this.peek.pinned, ...(this.placing ? hd.houses.map((h) => h.id) : [])]
     )
+    // 镜头平移仍检查中心所在的房间；覆盖未变时不重建居民放置。
+    // 选择、附身、外观和道具等其他入口仍同步各自改变的人物输入。
+    if (cameraOnly && !changed && !fresh) return
     const covered = this.rooms.covered
     this.residents.setCovered(covered)
     hd.setVillagers(this.villagerPlacements(covered), fresh)

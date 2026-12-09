@@ -1,7 +1,7 @@
 //! 世界的成员与邀请码：每个小镇目录里一份 members.json（房主与成员）和 invite.json（长期邀请码），
-//! 都经 storage::write_json 原子写入。房主或管理员能看邀请码和成员、重置邀请码；管理员指派房主，
+//! 都经 storage::write_json 原子写入。房主或管理员能看邀请码和成员、重置邀请码、移出普通成员；管理员指派房主，
 //! 房主自动成为成员。玩家凭邀请码加入世界，重复加入算成功；会话在内存里，成员关系落盘、重启仍在。
-use crate::auth::User;
+use crate::auth::{Auth, User};
 use crate::error::ApiError;
 use crate::http::{Request, Response};
 use crate::App;
@@ -202,6 +202,23 @@ impl Members {
             .map(|m| json!({ "user": m.user, "joined_at": m.joined_at }))
             .collect();
         Ok(json!({ "owner": file.owner, "members": members }))
+    }
+
+    /// 仅移除本镇的成员关系，仍可凭邀请码加入。
+    pub fn remove(&self, id: &str, actor: &User, user: &str, auth: &Auth) -> Result<(), ApiError> {
+        let (_guard, dir, mut file) = self.managed(id, actor)?;
+        if file.owner.as_deref() == Some(user) {
+            return Err(ApiError::new(409, "请先转交房主"));
+        }
+        if auth.find(user)?.is_some_and(|target| target.admin) {
+            return Err(ApiError::new(403, "管理员拥有全服访问权限"));
+        }
+        let before = file.members.len();
+        file.members.retain(|member| member.user != user);
+        if file.members.len() == before {
+            return Err(ApiError::new(404, "该用户不是小镇成员"));
+        }
+        self.write_members(&dir, &file)
     }
 
     /// 凭邀请码加入世界；已在成员里时直接算成功。返回 {world_id}。

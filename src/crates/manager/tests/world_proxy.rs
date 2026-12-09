@@ -167,14 +167,18 @@ fn world_proxy_forwards_both_directions() {
 
     let (mut socket, _) = tungstenite::connect(url.as_str()).expect("世界升级握手应成功");
     if let MaybeTlsStream::Plain(stream) = socket.get_ref() {
-        stream.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
     }
     let identity: Value = serde_json::from_str(&text(&mut socket)).expect("身份广播是 JSON");
     assert_eq!(identity["type"], "world_identity");
     assert_eq!(identity["town_id"], TOWN);
 
     socket
-        .send(Message::Text(json!({ "type": "get_world_settings" }).to_string()))
+        .send(Message::Text(
+            json!({ "type": "get_world_settings" }).to_string(),
+        ))
         .expect("经代理发查询");
     let settings: Value = serde_json::from_str(&text(&mut socket)).expect("设定回执是 JSON");
     assert_eq!(settings["type"], "world_settings");

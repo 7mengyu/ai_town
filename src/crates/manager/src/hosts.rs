@@ -100,12 +100,7 @@ impl Hosts {
     /// 并排着启动的话这里的名额检查拦不住；同一小镇的开关也由调用方串行。
     /// `player_id` 是当前登录用户，用于签发玩家专属 token；返回给浏览器的世界地址是
     /// 同源相对路径，浏览器自己按当前页面拼 ws/wss（单端口网关经管理服务代理）。
-    pub fn open(
-        &self,
-        storage: &Storage,
-        id: &str,
-        player: &User,
-    ) -> Result<Value, ApiError> {
+    pub fn open(&self, storage: &Storage, id: &str, player: &User) -> Result<Value, ApiError> {
         let map = storage.map(id)?;
         let existing = self.is_running(id).then(|| self.endpoint(id)).flatten();
         if let Some(endpoint) = existing {

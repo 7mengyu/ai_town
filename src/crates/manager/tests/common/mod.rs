@@ -64,7 +64,7 @@ impl Manager {
         Self::start_full(name, extra, env, host, &[])
     }
 
-    fn start_full(
+    pub fn start_full(
         name: &str,
         extra: serde_json::Value,
         env: &[(&str, &str)],

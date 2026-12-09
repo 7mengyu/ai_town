@@ -547,7 +547,7 @@ impl Runtime {
                 ..
             } => self.control_game_mode(request_id, &command),
             SetSpeed { speed, .. } => self.set_speed(speed, clients),
-            ResetWorld { .. } => self.reset(),
+            ResetWorld { request_id } => self.reset(request_id),
             GetProps => Outcome::reply(self.props_message()),
             Content {
                 request_id,
@@ -754,7 +754,7 @@ impl Runtime {
     /// 重置世界：人口与历史一起清空，回到第一天并停表；换世界标识，旧模型回复与旧加入命令因此失效。
     /// 没有特殊村民，重置后所有人都要从村民库重新加入；村民库本身不动。
     /// 重置是事务：新世界保存成功才算生效，保存失败时世界、人口、会话都回到重置前。
-    fn reset(&mut self) -> Outcome {
+    fn reset(&mut self, request_id: String) -> Outcome {
         let population = Population::fresh();
         let fresh = match self
             .setup
@@ -793,6 +793,11 @@ impl Runtime {
             }
         }
         Outcome::none()
+            .and_reply(ServerMsg::WorldSettingsSaved {
+                request_id,
+                ok: true,
+                message: "世界已重置并暂停".into(),
+            })
             .and_all(ServerMsg::WorldReset {
                 clock: self.world.clock(),
             })

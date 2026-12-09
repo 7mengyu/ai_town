@@ -351,6 +351,7 @@ fn api(app: &App, req: &Request, rest: &str, get: bool) -> Result<Response, ApiE
         // 玩家新建角色：登录、加入世界后从角色库挑一个（见 characters.rs）
         (true, "characters") => {
             let actor = app.auth.current(req)?;
+            let _serial = app.town_lock(id);
             ok(crate::characters::list(app, id, &actor)?)
         }
         (false, "characters") => {
@@ -368,11 +369,97 @@ fn api(app: &App, req: &Request, rest: &str, get: bool) -> Result<Response, ApiE
             let actor = app.auth.current(req)?;
             ok(app.members.listed(id, &actor)?)
         }
+        (false, "members/remove") if req.method == "POST" => {
+            let actor = app.auth.current(req)?;
+            let request = body(req)?;
+            let user = request["user_id"]
+                .as_str()
+                .filter(|id| !id.trim().is_empty())
+                .ok_or_else(|| ApiError::bad("缺少用户编号"))?;
+            let _serial = app.town_lock(id);
+            app.members.remove(id, &actor, user, &app.auth)?;
+            ok(json!({ "ok": true }))
+        }
         _ => Err(ApiError::new(404, "操作不存在")),
     }
 }
 
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+
+/// 管理页沿用游戏内的存盘事务，不删地图、成员、邀请码和设备模型配置。
+pub(crate) fn reset_world(
+    app: &App,
+    id: &str,
+    actor: &crate::auth::User,
+    body: &Value,
+) -> Result<(), ApiError> {
+    let id = safe_id(id)?;
+    let _opening = app.opening();
+    if app.stopping() {
+        return Err(ApiError::new(503, "应用正在退出"));
+    }
+    let _serial = app.town_lock(id);
+    let map = app.storage.map(id)?;
+    let (name, _, _) = app.storage.labels(id, &map.document);
+    if body["town_name"].as_str().map(str::trim) != Some(name.as_str()) {
+        return Err(ApiError::bad("请输入当前小镇名确认重置"));
+    }
+    let was_running = app.hosts.is_running(id);
+    if !was_running {
+        app.hosts.open(&app.storage, id, actor)?;
+    }
+    let result = (|| {
+        let endpoint = app
+            .hosts
+            .endpoint(id)
+            .ok_or_else(|| ApiError::bad("无法连接世界服务"))?;
+        let request_id = crate::token();
+        app.characters.reset(id, || {
+            let reply = crate::ws::query(
+                &endpoint,
+                Some(&json!({ "type": "reset_world", "request_id": request_id })),
+                |message| {
+                    message["request_id"] == request_id.as_str()
+                        && matches!(
+                            message["type"].as_str(),
+                            Some("world_settings_saved" | "error")
+                        )
+                },
+            )
+            .map_err(|error| (error, false))?;
+            if reply["type"] == "error" || reply["ok"] != true {
+                return Err((
+                    ApiError::bad(reply["message"].as_str().unwrap_or("世界重置失败")),
+                    true,
+                ));
+            }
+            Ok(())
+        })
+    })();
+    // 为管理操作临时打开的世界，失败时也要释放运行槽，不继续在后台推进。
+    let closed = if was_running {
+        Ok(())
+    } else {
+        app.hosts.close(id)
+    };
+    match (result, closed) {
+        (Err(error), Err(close)) => Err(ApiError::new(
+            error.status,
+            format!(
+                "{}；临时世界关闭失败，仍可能占用运行槽：{}",
+                error.message, close.message
+            ),
+        )),
+        (result, Ok(())) => result,
+        (Ok(()), Err(close)) => Err(ApiError::new(
+            close.status,
+            format!(
+                "世界已重置并暂停，但临时世界关闭失败，仍占用运行槽：{}",
+                close.message
+            ),
+        )),
+    }
+}
 
 fn content_type(path: &Path) -> &'static str {
     match path

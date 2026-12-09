@@ -62,9 +62,7 @@ export const TERRAIN_SEED = 20260923
  * spring 标出温泉的水面，立体场景在上面冒白汽、夜里发光；pavilions 是立体凉亭（见 pavilions.ts），
  * 和房子重叠的已经去掉
  */
-export interface Ground {
-  atlas: Atlas
-  theme: MapTheme
+export interface GroundData {
   seed: number
   decor: DecorPlan
   width: number
@@ -84,10 +82,32 @@ export interface Ground {
   pavilions: Pavilion[]
 }
 
+export interface Ground extends GroundData {
+  atlas: Atlas
+  theme: MapTheme
+}
+
+/** 地形计算只需这些风格数据；完整风格包里的绘画函数不能传给工作线程。 */
+export type GroundStyle = Pick<MapTheme, 'ground' | 'outer'> & {
+  landmarks: { pavilion?: boolean }
+}
+
+export function groundStyle(theme: MapTheme): GroundStyle {
+  return {
+    ground: theme.ground,
+    outer: theme.outer,
+    landmarks: { pavilion: theme.landmarks.pavilion },
+  }
+}
+
 /** 这个风格的草坪公园是修剪过的：画修剪条纹、中间不种树、几乎不长草丛（风格包给了条纹色） */
-export const mownLawn = (theme: MapTheme) => theme.ground.lawnStripe !== undefined
+export const mownLawn = (theme: Pick<MapTheme, 'ground'>) => theme.ground.lawnStripe !== undefined
 
 export function groundOf(atlas: Atlas, theme: MapTheme, seed = TERRAIN_SEED): Ground {
+  return { atlas, theme, ...groundDataOf(atlas, groundStyle(theme), seed) }
+}
+
+export function groundDataOf(atlas: Atlas, theme: GroundStyle, seed = TERRAIN_SEED): GroundData {
   const decor = planDecor(atlas, mownLawn(theme))
   const pw = Math.ceil((atlas.canvas.width + 2 * MARGIN) / PIXEL)
   const ph = Math.ceil((atlas.canvas.height + 2 * MARGIN) / PIXEL)
@@ -168,8 +188,6 @@ export function groundOf(atlas: Atlas, theme: MapTheme, seed = TERRAIN_SEED): Gr
   const shore = shoreOf(layers)
   const bridges = bridgesOf(atlas, coast.inland, pw, ph)
   return {
-    atlas,
-    theme,
     seed,
     decor,
     width: pw,
@@ -309,7 +327,7 @@ interface Layers {
   pw: number
   ph: number
   seed: number
-  theme: MapTheme
+  theme: GroundStyle
   kindAt: (i: number) => string
   /** 所在区域的装饰（林子、行道树、草坪，见 Atlas 的 regions.decor） */
   decorAt: (i: number) => string | undefined

@@ -182,6 +182,9 @@ function sinkStanding(material: THREE.Material, uniforms: TideUniforms, cap: num
       : 0.0;
     // 立牌和草丛的模型都是底边在 y=0、往上立；高度和贴图的 v 成正比，片元里两者一比就是整块的高
     vTideHeight = position.y;
+#ifdef USE_INSTANCING
+    vTideHeight *= length(instanceMatrix[1].xyz);
+#endif
     vTideFrac = uv.y;
   }`
       )

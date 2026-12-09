@@ -1,9 +1,12 @@
 //! 小镇目录：每个小镇一份地图副本与它的存档与日志。
 use crate::error::ApiError;
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 /// 随应用发的内置小镇：（编号, 应用自带的地图）。第一次运行时放进用户目录，不能删；名称和简介跟随应用版本。
 /// 列表里按这个顺序排在最前。
@@ -31,6 +34,31 @@ pub struct Storage {
     pub root: PathBuf,
     /// 应用自带的数据：data/、config/（只读）。
     pub app: PathBuf,
+    summaries: Mutex<BTreeMap<String, CachedSummary>>,
+}
+
+#[derive(PartialEq, Eq)]
+struct FileStamp {
+    length: u64,
+    modified: Option<SystemTime>,
+    created: Option<SystemTime>,
+}
+
+struct CachedSummary {
+    sources: [Option<FileStamp>; 3],
+    value: Value,
+}
+
+fn file_stamp(path: &Path) -> Result<Option<FileStamp>, ApiError> {
+    match fs::metadata(path) {
+        Ok(meta) => Ok(Some(FileStamp {
+            length: meta.len(),
+            modified: meta.modified().ok(),
+            created: meta.created().ok(),
+        })),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }
 
 pub fn safe_id(id: &str) -> Result<&str, ApiError> {
@@ -163,7 +191,11 @@ impl From<MapError> for ApiError {
 
 impl Storage {
     pub fn new(root: PathBuf, app: PathBuf) -> Self {
-        Self { root, app }
+        Self {
+            root,
+            app,
+            summaries: Mutex::new(BTreeMap::new()),
+        }
     }
 
     pub fn town(&self, id: &str) -> Result<PathBuf, ApiError> {
@@ -294,10 +326,8 @@ impl Storage {
     /// 它的摘要是存档身份。一句话建的小镇，简介写玩家当时那句话。
     pub fn labels(&self, id: &str, document: &Value) -> (String, String, Value) {
         let builtin = builtin_map(id);
-        let source = match builtin {
-            Some(map) => read_json(&self.app.join(map)).unwrap_or_else(|_| document.clone()),
-            None => document.clone(),
-        };
+        let source = builtin.and_then(|map| read_json(&self.app.join(map)).ok());
+        let source = source.as_ref().unwrap_or(document);
         let text = |key: &str| source[key].as_str().unwrap_or_default().to_owned();
         let creation = if builtin.is_some() {
             Value::Null
@@ -396,31 +426,74 @@ impl Storage {
         })
     }
 
+    fn summary_sources(&self, id: &str) -> Result<[Option<FileStamp>; 3], ApiError> {
+        let dir = self.town(id)?;
+        Ok([
+            file_stamp(&dir.join("map.json"))?,
+            builtin_map(id)
+                .map(|map| file_stamp(&self.app.join(map)))
+                .transpose()?
+                .flatten(),
+            file_stamp(&dir.join("creation.json"))?,
+        ])
+    }
+
+    /// 列表只复用已校验地图的少量字段；存档进度、权限和运行状态不进缓存。
+    /// 按来源文件的修改信息失效，解析与摘要校验不占缓存锁，也不改变直接读图时的校验。
+    fn summary(&self, id: &str) -> Result<Value, MapError> {
+        let sources = self.summary_sources(id)?;
+        if let Some(cached) = self.summaries.lock().unwrap().get(id) {
+            if cached.sources == sources {
+                return Ok(cached.value.clone());
+            }
+        }
+        self.summaries.lock().unwrap().remove(id);
+        let map = self.load(id)?;
+        let (title, description, creation) = self.labels(id, &map.document);
+        let value = json!({
+            "id": id,
+            "deletable": self.can_delete(id),
+            "name": title,
+            "description": description,
+            "creation": creation,
+            "version": map.document["schema_version"].to_string(),
+            "views": ["2d"],
+            "clientKind": "town-2d",
+            "available": true,
+            "mapHash": map.hash,
+            "origin": map.document.get("origin").cloned().unwrap_or(Value::Null),
+        });
+        // 读图期间文件已被替换时不缓存，下一次列表重新读取。
+        if sources == self.summary_sources(id)? {
+            let mut cache = self.summaries.lock().unwrap();
+            if cache.len() >= MAX_WORLDS && !cache.contains_key(id) {
+                cache.pop_first();
+            }
+            cache.insert(
+                id.to_owned(),
+                CachedSummary {
+                    sources,
+                    value: value.clone(),
+                },
+            );
+        }
+        Ok(value)
+    }
+
     pub fn list(&self) -> Result<Vec<Value>, ApiError> {
         let mut towns = Vec::new();
+        let mut seen = BTreeSet::new();
         for entry in fs::read_dir(self.root.join("towns"))? {
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().into_owned();
             if !entry.file_type()?.is_dir() || name.starts_with('.') || safe_id(&name).is_err() {
                 continue;
             }
-            match self.load(&name) {
-                Ok(map) => {
-                    let (title, description, creation) = self.labels(&name, &map.document);
-                    towns.push(json!({
-                        "id": name,
-                        "deletable": self.can_delete(&name),
-                        "name": title,
-                        "description": description,
-                        "creation": creation,
-                        "version": map.document["schema_version"].to_string(),
-                        "views": ["2d"],
-                        "clientKind": "town-2d",
-                        "available": true,
-                        "mapHash": map.hash,
-                        "origin": map.document.get("origin").cloned().unwrap_or(Value::Null),
-                        "progress": self.progress(&name),
-                    }));
+            seen.insert(name.clone());
+            match self.summary(&name) {
+                Ok(mut summary) => {
+                    summary["progress"] = self.progress(&name);
+                    towns.push(summary);
                 }
                 Err(MapError::Retired3d) => {}
                 Err(MapError::Other(e)) => towns.push(json!({
@@ -433,6 +506,10 @@ impl Storage {
                 })),
             }
         }
+        self.summaries
+            .lock()
+            .unwrap()
+            .retain(|id, _| seen.contains(id));
         towns.sort_by(|a, b| {
             // 自带的小镇（按名单）、预制小镇，再是玩家建的
             let rank = |t: &Value| {

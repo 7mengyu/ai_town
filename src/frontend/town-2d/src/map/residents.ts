@@ -54,6 +54,8 @@ export class ResidentLayer {
   private upright = 1
   /** 立体场景里小人从脚到头顶的高度（地图单位）；名字挂在头顶之上。平面图标没有，名字在头像上方 */
   private bodyHeight: number | undefined
+  private screenA?: number
+  private screenD?: number
   /**
    * @param metre SVG 单位每米。给了就按三维数据的米制偏移分开同站人物；
    *              没给（纯平面图集）就用固定像素偏移。
@@ -149,23 +151,24 @@ export class ResidentLayer {
     else image.removeAttribute('href')
   }
 
-  setBodyHeight(height: number | undefined) {
-    if (height === this.bodyHeight) return
+  /** 一次提交镜头度量后只布局一次；缩放钳住时仍按实际屏幕间距重新分组。 */
+  setView(height: number | undefined, scale: number, screen: DOMMatrix | null) {
+    const changed =
+      height !== this.bodyHeight ||
+      scale !== this.markerScale ||
+      screen?.a !== this.screenA ||
+      screen?.d !== this.screenD
     this.bodyHeight = height
-    if (this.lastEntries) this.update(this.lastEntries)
+    this.markerScale = scale
+    this.screenA = screen?.a
+    this.screenD = screen?.d
+    if (changed && this.lastEntries) this.update(this.lastEntries, screen)
   }
 
   /** 名字底边离脚底的距离（SVG 纵向单位）：小人头顶再留约 4 屏幕像素 */
   private nameRise() {
     const sy = this.markerScale * this.upright
     return this.bodyHeight === undefined ? 108 * sy : this.bodyHeight * this.upright + 14 * sy
-  }
-
-  /** 缩放变化时按上一份名册重画，暂停或断线时也能立刻生效 */
-  setMarkerScale(scale: number) {
-    if (scale === this.markerScale) return
-    this.markerScale = scale
-    if (this.lastEntries) this.update(this.lastEntries)
   }
 
   /** 小人在视图坐标里占的地方（脚底在 x, y）：立体场景是像素小人的立牌，平面图是头像标记。
@@ -308,9 +311,11 @@ export class ResidentLayer {
   }
 
   /** Roster → 圆点位置。Transit 只有 {elapsed,total,toward}，位置由本地弧长插值得出。 */
-  update(entries: ResidentEntry[]) {
+  update(entries: ResidentEntry[], screen: DOMMatrix | null = this.layer.getScreenCTM()) {
     this.lastEntries = entries
-    this.upright = uprightRatio(this.layer)
+    this.screenA = screen?.a
+    this.screenD = screen?.d
+    this.upright = uprightRatio(this.layer, screen)
     const seen = new Set<string>()
     const metre = this.metre
     const spatialOffsets = metre
@@ -357,7 +362,7 @@ export class ResidentLayer {
       }
     }
     this.stackByDepth()
-    const { grouped, occupied } = this.regroup(entries, seen)
+    const { grouped, occupied } = this.regroup(entries, seen, screen)
     // 名字避让只移动文字，不改变角色的真实位置和交互距离。
     const labels: LabelRect[] = [...occupied]
     const bodies = new Map<string, LabelRect>()
@@ -371,7 +376,6 @@ export class ResidentLayer {
       bodies.set(id, body)
       labels.push(body)
     }
-    const screen = this.layer.getScreenCTM()
     const gap = 4 / Math.abs(screen?.a || 1)
     for (const [id, v] of [...this.villagers].sort(([a], [b]) => a.localeCompare(b))) {
       if (!seen.has(id) || v.g.getAttribute('display') === 'none') continue
@@ -419,7 +423,7 @@ export class ResidentLayer {
   }
 
   /** 名字挨得太近的人合成一个多人标签。选中的人、在交谈的人、化身不参与，总是单独显示 */
-  private regroup(entries: ResidentEntry[], seen: Set<string>) {
+  private regroup(entries: ResidentEntry[], seen: Set<string>, screen: DOMMatrix | null) {
     const alone = new Set(
       entries.filter(({ member: m }) => m.kind === 'avatar' || m.chat).map(({ member: m }) => m.id)
     )
@@ -433,7 +437,7 @@ export class ResidentLayer {
     }
     // 组标签画在所有村民上面；新村民会插在它后面，所以每次检查
     if (this.layer.lastChild !== this.groups.layer) this.layer.append(this.groups.layer)
-    const result = this.groups.update(boxes, this.upright)
+    const result = this.groups.update(boxes, this.upright, screen)
     for (const [id, v] of this.villagers) v.g.classList.toggle('vgrouped', result.grouped.has(id))
     return result
   }

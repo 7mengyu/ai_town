@@ -105,6 +105,78 @@ impl Characters {
         self.write(&dir, &file)
     }
 
+    /// 先隔离旧绑定再重置，避免写盘失败后旧居民编号被新人口复用。
+    /// 回调错误的布尔值表示已确认世界未改变；超时等结果不明时保留隔离备份，不恢复旧绑定。
+    pub(crate) fn reset(
+        &self,
+        id: &str,
+        command: impl FnOnce() -> Result<(), (ApiError, bool)>,
+    ) -> Result<(), ApiError> {
+        let dir = self.town_dir(id)?;
+        let _guard = self.lock();
+        let path = dir.join("characters.json");
+        let backup = dir.join(format!("characters.before-reset-{}.json", crate::token()));
+        let backed_up = match fs::rename(&path, &backup) {
+            Ok(()) => true,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => return Err(error.into()),
+        };
+        let restore = || -> Result<(), ApiError> {
+            if backed_up {
+                fs::rename(&backup, &path)?;
+            }
+            Ok(())
+        };
+        if let Err(error) = self.write(&dir, &CharacterFile::default()) {
+            return match restore() {
+                Ok(()) => Err(error),
+                Err(rollback) => Err(ApiError::new(
+                    500,
+                    format!(
+                        "世界尚未重置；角色绑定恢复失败：{}；备份保留在 {}。原错误：{}",
+                        rollback.message,
+                        backup.display(),
+                        error.message
+                    ),
+                )),
+            };
+        }
+        match command() {
+            Ok(()) => {
+                if backed_up {
+                    if let Err(error) = fs::remove_file(&backup) {
+                        eprintln!("[town-manager] 世界 {id} 已重置，隔离的旧角色绑定备份未能清理：{error}");
+                    }
+                }
+                Ok(())
+            }
+            Err((error, true)) => match restore() {
+                Ok(()) => Err(error),
+                Err(rollback) => Err(ApiError::new(
+                    500,
+                    format!(
+                        "{}；角色绑定恢复失败：{}；备份保留在 {}",
+                        error.message,
+                        rollback.message,
+                        backup.display()
+                    ),
+                )),
+            },
+            Err((error, false)) => Err(ApiError::new(
+                error.status,
+                format!(
+                    "{}；重置结果尚未确认，旧角色绑定已隔离{}，请核对世界状态后再操作",
+                    error.message,
+                    if backed_up {
+                        format!("到 {}", backup.display())
+                    } else {
+                        String::new()
+                    }
+                ),
+            )),
+        }
+    }
+
     /// 只在绑定仍指向核对过的居民时释放；没有匹配条目时不重写文件并返回 false。
     pub(crate) fn release_if(
         &self,
@@ -418,6 +490,37 @@ mod tests {
             .unwrap());
         assert!(characters.mine("demo", "player").unwrap().is_none());
 
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn unconfirmed_reset_keeps_old_bindings_quarantined() {
+        let dir = scratch_dir("reset-unconfirmed");
+        let characters = Characters::new(dir.clone());
+        characters
+            .bind("demo", entry("player", "resident_001"))
+            .unwrap();
+        let error = characters
+            .reset("demo", || Err((ApiError::bad("世界连接已断开"), false)))
+            .unwrap_err();
+        assert!(error.message.contains("重置结果尚未确认"));
+        assert!(characters.mine("demo", "player").unwrap().is_none());
+        let backup = fs::read_dir(dir.join("towns/demo"))
+            .unwrap()
+            .flatten()
+            .find(|file| {
+                file.file_name()
+                    .to_string_lossy()
+                    .starts_with("characters.before-reset-")
+            })
+            .expect("结果不明时保留原绑定备份");
+        let original: CharacterFile =
+            serde_json::from_slice(&fs::read(backup.path()).unwrap()).unwrap();
+        assert_eq!(original.characters[0].resident_id, "resident_001");
+        characters
+            .bind("demo", entry("another-player", "resident_001"))
+            .unwrap();
+        assert!(characters.mine("demo", "player").unwrap().is_none());
         let _ = fs::remove_dir_all(dir);
     }
 }

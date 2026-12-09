@@ -73,9 +73,12 @@ export class ResidentGroups {
 
   /** 按名字框分组并画组标签。boxes 是可以合并的人的名字框（世界坐标）；
    *  返回被合并的人和组标签占的区域，名字避让时要绕开 */
-  update(boxes: NameBox[], upright: number): { grouped: Set<string>; occupied: LabelRect[] } {
+  update(
+    boxes: NameBox[],
+    upright: number,
+    screen: DOMMatrix | null = this.layer.getScreenCTM()
+  ): { grouped: Set<string>; occupied: LabelRect[] } {
     this.layer.querySelectorAll('.vgroup').forEach((g) => g.remove())
-    const screen = this.layer.getScreenCTM()
     const k = screen?.a ? 1 / Math.abs(screen.a) : 1
     const ky = k * upright
     const byId = new Map(boxes.map((b) => [b.id, b]))

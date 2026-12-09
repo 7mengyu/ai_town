@@ -19,8 +19,9 @@ const GRASS_VARIANTS = 8
 const VARIANTS = GRASS_VARIANTS + 4
 const TUFT_W = 7
 const TUFT_H = 8
-/** 一块的边长（地面像素） */
-const CHUNK = 48
+/** 保留旧密度抽样的空间格子；绘制时合并相邻的 4×4 格，仍按有限空间裁剪。 */
+const SAMPLE_CHUNK = 48
+const CHUNK = SAMPLE_CHUNK * 4
 /** 最多多少簇 */
 const LIMIT = 16000
 
@@ -133,8 +134,14 @@ ${WIND}`
 export class Grass {
   readonly group = new THREE.Group()
   private readonly material: THREE.MeshLambertMaterial
-  private readonly meshes: { mesh: THREE.InstancedMesh; tufts: Tuft[] }[] = []
+  private readonly meshes: {
+    mesh: THREE.InstancedMesh
+    tufts: Tuft[]
+    densityAt: number[]
+  }[] = []
   private density = 1
+  private pitch = NaN
+  private yaw = NaN
   /** 天气和踩踏的 uniform：和天气共用时间、风；踩踏图由 trail.ts 给 */
   readonly uniforms = {
     uTime: { value: 0 },
@@ -191,22 +198,36 @@ export class Grass {
       (TUFT_H * PIXEL) / 2,
       0
     )
-    // 按地面格子分块；块里的顺序打乱，中档按比例只画前一半
+    // 先沿用旧 48 格里的洗牌与 round(n * density) 样本，再合并绘制格子。
+    // 每簇的入选阈值排序后，任意密度仍能用实例前缀画出原来的确定性集合。
     const chunks = new Map<number, Tuft[]>()
     for (const t of tufts) {
       const key =
-        Math.floor((t.y + MARGIN) / PIXEL / CHUNK) * 4096 +
-        Math.floor((t.x + MARGIN) / PIXEL / CHUNK)
+        Math.floor((t.y + MARGIN) / PIXEL / SAMPLE_CHUNK) * 4096 +
+        Math.floor((t.x + MARGIN) / PIXEL / SAMPLE_CHUNK)
       let list = chunks.get(key)
       if (!list) chunks.set(key, (list = []))
       list.push(t)
     }
+    const batches = new Map<number, { tuft: Tuft; densityAt: number }[]>()
     for (const list of chunks.values()) {
       const random = rng(list.length * 31 + Math.round(list[0].x))
       for (let i = list.length - 1; i > 0; i--) {
         const j = Math.floor(random() * (i + 1))
         ;[list[i], list[j]] = [list[j], list[i]]
       }
+      for (const [i, tuft] of list.entries()) {
+        const key =
+          Math.floor((tuft.y + MARGIN) / PIXEL / CHUNK) * 4096 +
+          Math.floor((tuft.x + MARGIN) / PIXEL / CHUNK)
+        let batch = batches.get(key)
+        if (!batch) batches.set(key, (batch = []))
+        batch.push({ tuft, densityAt: (i + 0.5) / list.length })
+      }
+    }
+    for (const batch of batches.values()) {
+      batch.sort((a, b) => a.densityAt - b.densityAt)
+      const list = batch.map((sample) => sample.tuft)
       const geometry = quad.clone()
       geometry.setAttribute(
         'aVariant',
@@ -224,7 +245,7 @@ export class Grass {
       )
       const mesh = new THREE.InstancedMesh(geometry, this.material, list.length)
       mesh.receiveShadow = true
-      this.meshes.push({ mesh, tufts: list })
+      this.meshes.push({ mesh, tufts: list, densityAt: batch.map((sample) => sample.densityAt) })
       this.group.add(mesh)
     }
     quad.dispose()
@@ -233,6 +254,9 @@ export class Grass {
 
   /** 和立牌一样朝镜头立起来 */
   setTilt(tilt: Tilt) {
+    if (tilt.pitch === this.pitch && tilt.yaw === this.yaw) return
+    this.pitch = tilt.pitch
+    this.yaw = tilt.yaw
     const m = new THREE.Matrix4(),
       q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-tilt.pitch, tilt.yaw, 0, 'YXZ'))
     const p = new THREE.Vector3(),
@@ -244,14 +268,27 @@ export class Grass {
         mesh.setMatrixAt(i, m.compose(p, q, s))
       })
       mesh.instanceMatrix.needsUpdate = true
+      // 中档转向后再切高档也要包住所有草，不能只按当前可见前缀求包围体。
+      const count = mesh.count
+      mesh.count = tufts.length
       mesh.computeBoundingSphere()
+      mesh.count = count
     }
   }
 
   /** 画多少（0～1）：中档一半 */
   setDensity(density: number) {
     this.density = density
-    for (const { mesh, tufts } of this.meshes) mesh.count = Math.round(tufts.length * density)
+    for (const { mesh, densityAt } of this.meshes) {
+      let low = 0,
+        high = densityAt.length
+      while (low < high) {
+        const middle = (low + high) >>> 1
+        if (densityAt[middle] <= density) low = middle + 1
+        else high = middle
+      }
+      mesh.count = low
+    }
     this.group.visible = density > 0
   }
 
