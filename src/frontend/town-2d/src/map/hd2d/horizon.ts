@@ -320,6 +320,10 @@ export class Horizon {
     this.addIslets(scene, box, horizon, seed)
   }
 
+  setLowQuality(low: boolean) {
+    this.backdrop.visible = !low
+  }
+
   /** 天幕始终正对镜头：绕下沿按俯角转 */
   setTilt(tilt: Tilt) {
     const { box } = this
@@ -429,7 +433,9 @@ export class Horizon {
       const size = Math.round((full * (1 - 0.5 * far)) / PIXEL) * PIXEL
       const map = texture(isletCanvas(Math.round(size / PIXEL), seed + 500 + k * 17, this.islet))
       const material = pixelMaterial(new THREE.MeshLambertMaterial({ map, alphaTest: 0.5 }))
-      material.onBeforeCompile = (shader) => addHaze(shader, this.haze)
+      material.onBeforeCompile = (shader) => {
+        if (!material.defines?.TOWN_LOW) addHaze(shader, this.haze)
+      }
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), material)
       mesh.rotation.x = -Math.PI / 2
       mesh.position.set(x, 0.5, z)

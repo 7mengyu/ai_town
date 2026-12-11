@@ -4,6 +4,7 @@ import { isTouch } from '../platform'
 import { settingRow, switchControl } from './controls'
 import type { MusicControls } from '../audio/music'
 import { musicVolumeControl } from '../audio/player'
+import { createMusicResources } from './musicResources'
 
 // 声音与按键：音乐/音效开关和菜单里的两个开关是同一个状态（走同一份 localStorage），
 // HD-2D 按键说明是静态内容，不需要保存；触屏上换成手势和屏幕按钮的说明。
@@ -92,6 +93,8 @@ export function createSoundPage(
   const volume = musicVolumeControl(audio.music)
   rows.append(settingRow('音乐音量', '即时生效，记住这台设备的音量；0% 为静音', volume.el))
   page.append(rows)
+  const resources = createMusicResources()
+  page.append(resources.el)
   const keys = isTouch() ? TOUCH_2D : KEYS_2D
   for (const [caption, list] of keys) {
     page.append(el('h3', caption, 'section-caption'))
@@ -114,6 +117,9 @@ export function createSoundPage(
     isDirty: () => false,
     save: () => {},
     discard: () => {},
-    onShow: sync,
+    onShow() {
+      sync()
+      resources.onShow()
+    },
   }
 }

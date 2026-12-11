@@ -423,6 +423,7 @@ export class MapCamera {
   /** HD 场景加载后才提供街景与俯视入口；手机仍放在现有「俯角」弹层里。 */
   setViewPresets(presets: { label: string; title: string; apply: () => void }[]) {
     this.controls.querySelector('.map-view-presets')?.remove()
+    if (!presets.length) return
     const group = document.createElement('div')
     group.className = 'map-view-presets'
     group.setAttribute('role', 'group')

@@ -85,8 +85,11 @@
   font-size: 15px;
 }
 .login-field input:focus {
-  border-color: var(--accent);
-  outline: 2px solid var(--accent-soft);
+  border-color: var(--line);
+  outline: none;
+}
+.login-field input:focus-visible {
+  outline: 1px solid var(--text-3);
   outline-offset: -1px;
 }
 .login-error {

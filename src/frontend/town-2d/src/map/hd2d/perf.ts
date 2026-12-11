@@ -1,9 +1,98 @@
 import type * as THREE from 'three'
+import type { Quality, QualityChoice } from 'town-shared/quality'
 
-// GPU 计时：浏览器给 EXT_disjoint_timer_query_webgl2 时，按段记 GPU 时间。
-// 两个用处：开发版地址带 ?hd-perf 时右上角浮层显示每个 pass 的耗时；画质选「自动」时量开头一段的平均帧耗时，
-// 超过本档预算两成就降一档（只这一次打开有效，设定里仍是「自动」）。没有这个扩展的浏览器（Safari、
-// mac 版的 WKWebView）不量，也不降档。WebGL2 同一时刻只能有一个计时查询，所以各段不嵌套、依次量。
+export function webglRendererName(renderer: THREE.WebGLRenderer): string {
+  const gl = renderer.getContext()
+  const debug = gl.getExtension('WEBGL_debug_renderer_info')
+  return (debug && gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)) || gl.getParameter(gl.RENDERER) || ''
+}
+
+const WARMUP_MS = 3000
+const WINDOW_MS = 2000
+const WINDOW_FRAMES = 30
+const COOLDOWN_MS = 5000
+const BUDGET_MS = 40
+const SEVERE_MS = 100
+const SEVERE_FRAMES = 4
+
+/** 自动档使用实际绘制的 CPU 工作和连续运动的帧距。GPU 查询只用于诊断。 */
+export class AutoQuality {
+  private enabled = false
+  private requestedCompatibility = false
+  private paused = false
+  private readyAt = 0
+  private firstSample?: number
+  private frames = 0
+  private severe = 0
+  private total = 0
+  private longest = 0
+  private accumulatedExcess = 0
+  private largestExcess = 0
+
+  reset(choice: QualityChoice, now: number) {
+    this.enabled = choice === 'auto'
+    this.requestedCompatibility = this.paused = false
+    this.readyAt = now + WARMUP_MS
+    this.clearSamples()
+  }
+
+  private clearWindow() {
+    this.firstSample = undefined
+    this.frames = this.severe = this.total = this.longest = 0
+  }
+
+  private clearSamples() {
+    this.clearWindow()
+    this.accumulatedExcess = this.largestExcess = 0
+  }
+
+  pause() {
+    if (this.paused) return
+    this.paused = true
+    this.clearSamples()
+  }
+
+  sample(
+    quality: Quality,
+    now: number,
+    cpuMs: number,
+    intervalMs = 0
+  ): { next: 'mid' | 'low' | 'compatibility'; averageMs: number } | undefined {
+    if (!this.enabled || this.requestedCompatibility || quality === 'ultra') return
+    if (this.paused) {
+      this.readyAt = Math.max(this.readyAt, now + WARMUP_MS)
+      this.paused = false
+    }
+    if (now < this.readyAt) return
+    this.firstSample ??= now
+    const ms = Math.max(cpuMs, intervalMs)
+    this.frames++
+    this.total += ms
+    this.longest = Math.max(this.longest, ms)
+    if (ms >= SEVERE_MS) this.severe++
+    if (now - this.firstSample < WINDOW_MS) return
+    const severe = this.frames >= SEVERE_FRAMES && this.severe * 2 > this.frames
+    if (this.frames < WINDOW_FRAMES && !severe) return
+    const excess = this.total - this.frames * BUDGET_MS
+    const longestExcess = Math.max(0, this.longest - BUDGET_MS)
+    // 快帧的余量抵消先前的超额，跨窗口累计的超额只宽限一次最长帧。
+    this.accumulatedExcess = Math.max(0, this.accumulatedExcess + excess)
+    this.largestExcess = this.accumulatedExcess > 0 ? Math.max(this.largestExcess, longestExcess) : 0
+    const slow = excess > longestExcess || this.accumulatedExcess > this.largestExcess
+    const averageMs = this.total / this.frames
+    if (!slow) {
+      this.clearWindow()
+      return
+    }
+    this.clearSamples()
+    this.readyAt = now + COOLDOWN_MS
+    const next = quality === 'high' ? 'mid' : quality === 'mid' ? 'low' : 'compatibility'
+    this.requestedCompatibility = next === 'compatibility'
+    return { next, averageMs }
+  }
+}
+
+// 开发版 ?hd-perf 的 GPU 分段诊断。同一时刻只能有一个 WebGL2 计时查询。
 
 interface TimerExt {
   TIME_ELAPSED_EXT: number
@@ -63,21 +152,22 @@ export class GpuTimer {
   endFrame() {
     const gl = this.gl
     if (!this.ext) return
-    const disjoint = gl.getParameter(this.ext.GPU_DISJOINT_EXT)
+    if (gl.getParameter(this.ext.GPU_DISJOINT_EXT)) {
+      this.reset()
+      return
+    }
     for (let i = 0; i < this.waiting.length;) {
       const w = this.waiting[i]
       if (!gl.getQueryParameter(w.query, gl.QUERY_RESULT_AVAILABLE)) {
         i++
         continue
       }
-      if (!disjoint) {
-        const ms = gl.getQueryParameter(w.query, gl.QUERY_RESULT) / 1e6
-        const list = this.samples.get(w.label) ?? []
-        list.push(ms)
-        if (list.length > 60) list.shift()
-        this.samples.set(w.label, list)
-        this.frameSum.set(w.frame, (this.frameSum.get(w.frame) ?? 0) + ms)
-      }
+      const ms = gl.getQueryParameter(w.query, gl.QUERY_RESULT) / 1e6
+      const list = this.samples.get(w.label) ?? []
+      list.push(ms)
+      if (list.length > 60) list.shift()
+      this.samples.set(w.label, list)
+      this.frameSum.set(w.frame, (this.frameSum.get(w.frame) ?? 0) + ms)
       gl.deleteQuery(w.query)
       this.waiting.splice(i, 1)
     }
@@ -96,14 +186,22 @@ export class GpuTimer {
 
   /** 最近 n 帧的平均总耗时（毫秒）；不够 n 帧时为 undefined */
   average(n: number) {
-    if (this.frames.length < n) return
+    if (!n || this.frames.length < n) return
     const recent = this.frames.slice(-n)
     return recent.reduce((a, b) => a + b, 0) / n
   }
 
+  reset() {
+    this.dispose()
+    this.samples.clear()
+    this.frames.length = 0
+  }
+
   dispose() {
+    if (this.active) this.end()
     for (const w of this.waiting) this.gl.deleteQuery(w.query)
     this.waiting.length = 0
+    this.frameSum.clear()
   }
 }
 
@@ -133,11 +231,13 @@ export class PerfOverlay {
     container.append(this.el)
   }
 
-  update(now: number) {
+  update(now: number, cpuMs: number, intervalMs?: number) {
     if (now - this.last < 1000) return
     this.last = now
+    const cpu = [`CPU 绘制    ${cpuMs.toFixed(2).padStart(6)} ms`]
+    if (intervalMs !== undefined) cpu.push(`运动帧距   ${intervalMs.toFixed(2).padStart(6)} ms`)
     if (!this.timer.available) {
-      this.el.textContent = 'GPU 计时：这个浏览器不支持'
+      this.el.textContent = [...cpu, 'GPU 计时：这个浏览器不支持'].join('\n')
       return
     }
     const rows = [...this.timer.samples].map(([label, list]) => {
@@ -146,9 +246,15 @@ export class PerfOverlay {
     })
     const total = this.timer.average(Math.min(30, this.timer.frames.length))
     this.el.textContent = [
+      ...cpu,
       ...rows,
       `${'合计'.padEnd(9)} ${total?.toFixed(2).padStart(6) ?? '   —'} ms`,
     ].join('\n')
+  }
+
+  reset() {
+    this.last = -Infinity
+    this.el.textContent = ''
   }
 
   dispose() {

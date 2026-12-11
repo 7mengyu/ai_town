@@ -204,7 +204,7 @@ export class PropModels {
         const at = new THREE.Vector3(...s).applyMatrix4(group.matrixWorld)
         steam.add(at.x / STEAM_SCALE, at.y / STEAM_SCALE, at.z / STEAM_SCALE, seed)
       }
-      if (this.tilt) steam.setTilt(this.tilt)
+      if (!this.low && this.tilt) steam.setTilt(this.tilt)
       this.group.add(steam.group)
     }
     this.group.add(group)
@@ -247,8 +247,8 @@ export class PropModels {
       }
       b.placement = p
       b.group.visible = p.visible
-      if (b.steam) b.steam.group.visible = p.visible
-      for (const l of b.lamps) l.sprite.visible = p.visible
+      if (b.steam) b.steam.group.visible = p.visible && !this.low
+      for (const l of b.lamps) l.sprite.visible = p.visible && !this.low
     }
     for (const id of [...this.all.keys()])
       if (!seen.has(id)) {
@@ -321,12 +321,23 @@ export class PropModels {
 
   setTilt(tilt: Tilt) {
     this.tilt = tilt
+    if (this.low) return
     for (const b of this.all.values()) b.steam?.setTilt(tilt)
   }
 
   /** 热气往上飘；seconds 是场景时间 */
   step(seconds: number) {
     for (const b of this.all.values()) if (b.steam && b.group.visible) b.steam.step(seconds * 1.6)
+  }
+
+  private low = false
+  setLowQuality(low: boolean) {
+    this.low = low
+    for (const b of this.all.values()) {
+      const visible = b.group.visible && !low
+      if (b.steam) b.steam.group.visible = visible
+      for (const l of b.lamps) l.sprite.visible = visible
+    }
   }
 
   private remove(id: string) {

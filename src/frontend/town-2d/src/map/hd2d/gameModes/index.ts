@@ -1,3 +1,4 @@
+import type { Atlas } from 'town-shared/mapDocument'
 import type * as THREE from 'three'
 import type { GameModeView } from 'town-shared/protocol'
 import type { MapTheme } from '../../themes/types'
@@ -34,6 +35,8 @@ export interface GameModeLook {
   ): void
   /** 每拍推进放在场景里的东西（t 是秒）；返回 true 时这一拍要重画 */
   step?(t: number): boolean
+  /** 低档由状态更新刷新必要标记，停掉场景内的装饰动画。 */
+  setLowQuality?(low: boolean): void
   /** 给哪些村民头顶挂常驻的小标记（大逃杀里拿着信号弹的人）：村民编号 → 标记，画法见 villagerSigns.ts。
    *  每次 apply 之后读一遍 */
   badges?(): ReadonlyMap<string, Badge>
@@ -42,4 +45,35 @@ export interface GameModeLook {
 /** 所有玩法的画面，场景建好时装上 */
 export function gameModeLooks(theme: MapTheme): GameModeLook[] {
   return [new TideLook(theme), new WerewolfLook(), new SwordholderLook(), new FrostlightLook()]
+}
+
+/** 按地点编号找它的地标落在哪儿：和 landmarkSprites 一样取地点格子的外框中心（场景的 x、z 就是地图坐标） */
+export function landmarkSpot(atlas: Atlas) {
+  const regions = new Map(atlas.regions.map((r) => [r.id, r]))
+  return (locale: string) => {
+    const r = regions.get(locale)
+    if (!r?.cells.length) return null
+    const xs = r.cells.map(([x]) => x * r.cell_size),
+      ys = r.cells.map(([, y]) => y * r.cell_size)
+    return {
+      x: (Math.min(...xs) + Math.max(...xs) + r.cell_size) / 2,
+      z: (Math.min(...ys) + Math.max(...ys) + r.cell_size) / 2,
+    }
+  }
+}
+
+export function mountModeLooks(looks: GameModeLook[], layer: HTMLElement, container: HTMLElement) {
+  layer.className = 'mode-layer'
+  layer.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden'
+  container.append(layer)
+  for (const look of looks) look.mount?.(layer)
+}
+
+export function applyModeLooks(looks: GameModeLook[], view: GameModeView | null, metre: number) {
+  const badges = new Map<string, Badge>()
+  for (const look of looks) {
+    look.apply(view, metre)
+    look.badges?.().forEach((badge, id) => badges.set(id, badge))
+  }
+  return badges
 }

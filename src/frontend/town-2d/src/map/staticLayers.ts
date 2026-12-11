@@ -133,7 +133,9 @@ export function buildStaticMap(
     toLocal,
     /** 立体场景起不来时，把平面像素地面垫在最底层 */
     showTerrain(canvas: HTMLCanvasElement) {
-      outer.after(terrainImage(canvas))
+      const image = terrainImage(canvas)
+      outer.after(image)
+      return image
     },
     /** 画面上的点落在哪个摊开的房间里；都不在就是室外 */
     spaceAt(p: [number, number]): string {

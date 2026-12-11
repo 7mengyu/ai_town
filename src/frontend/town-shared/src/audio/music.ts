@@ -2,6 +2,7 @@ import { MUSIC_TRACKS, STING_URLS, type MusicTrack, type StingId } from './catal
 import { createMixer } from './fade'
 import { readPreference, readSwitch, savePreference, saveSwitch } from './preference'
 import { switchNow, type MusicCell, type MusicChoice } from './scene'
+import { acquireMusicSource } from './resourceCache'
 
 const ENABLED_KEY = 'ai-town:music-on'
 const VOLUME_KEY = 'ai-town:music-volume'
@@ -41,6 +42,7 @@ export interface MusicControls {
 
 interface Playing {
   audio: HTMLAudioElement
+  controller: AbortController
   track: MusicTrack
   /** 手选没有自动场景，不能据此消费只播放一次的剧情。 */
   choice: MusicChoice | null
@@ -75,7 +77,8 @@ export function createMusicController(
   let titleShown = ''
   let titleTimer: ReturnType<typeof setTimeout> | undefined
   const listeners = new Set<(state: MusicState) => void>()
-  const stings = new Set<HTMLAudioElement>()
+  const stings = new Map<HTMLAudioElement, AbortController>()
+  const sources = new WeakMap<HTMLAudioElement, () => void>()
   let lastSting = -Infinity
   const toggleState = button.querySelector<HTMLElement>('.toggle-state')
   const state = (): MusicState => ({
@@ -117,6 +120,8 @@ export function createMusicController(
     audio.pause()
     audio.removeAttribute('src')
     audio.load()
+    sources.get(audio)?.()
+    sources.delete(audio)
   }
   const mixer = createMixer(volume, clearAudio)
   const pick = (tracks: readonly MusicTrack[]) => {
@@ -130,6 +135,7 @@ export function createMusicController(
   const cancelPending = () => {
     request += 1
     if (!pending) return
+    pending.controller.abort()
     mixer.forget(pending.audio)
     clearAudio(pending.audio)
     pending = null
@@ -147,8 +153,9 @@ export function createMusicController(
     cancelPending()
     const id = request
     const track = manual ?? pick(target!.tracks)
-    const audio = new Audio(track.url)
-    const playing: Playing = { audio, track, choice: target }
+    const audio = new Audio()
+    const controller = new AbortController()
+    const playing: Playing = { audio, controller, track, choice: target }
     pending = playing
     blocked = false
     error = null
@@ -174,13 +181,24 @@ export function createMusicController(
           mixer.forget(audio)
           clearAudio(audio)
           current = null
-        } else return
+        } else {
+          mixer.forget(audio)
+          clearAudio(audio)
+          return
+        }
         recordError(null)
         publish()
       },
       { once: true }
     )
     try {
+      const source = await acquireMusicSource(track.url, { signal: controller.signal })
+      if (disposed || id !== request || controller.signal.aborted || !enabled || document.hidden) {
+        source.release()
+        return
+      }
+      sources.set(audio, source.release)
+      audio.src = source.url
       await audio.play()
       if (disposed || id !== request || !enabled || document.hidden) {
         mixer.forget(audio)
@@ -203,7 +221,7 @@ export function createMusicController(
       clearAudio(audio)
       if (disposed || id !== request) return
       pending = null
-      recordError(reason)
+      if (!(reason instanceof DOMException && reason.name === 'AbortError')) recordError(reason)
       publish()
     }
   }
@@ -234,7 +252,10 @@ export function createMusicController(
   }
 
   const stopStings = () => {
-    for (const audio of stings) clearAudio(audio)
+    for (const [audio, controller] of stings) {
+      controller.abort()
+      clearAudio(audio)
+    }
     stings.clear()
   }
   const stingVolume = () => Math.min(1, volume * STING_RATIO)
@@ -252,18 +273,39 @@ export function createMusicController(
     )
       return
     lastSting = now
-    const audio = new Audio(STING_URLS[id])
+    const audio = new Audio()
+    const controller = new AbortController()
     audio.volume = stingVolume()
-    stings.add(audio)
-    mixer.duck(DUCK_TO, 250)
+    stings.set(audio, controller)
     const done = () => {
       if (!stings.delete(audio)) return
+      controller.abort()
       clearAudio(audio)
-      if (!stings.size) mixer.duck(1, 1200)
+      if (![...stings.keys()].some((audio) => sources.has(audio))) mixer.duck(1, 1200)
     }
     audio.addEventListener('ended', done, { once: true })
     audio.addEventListener('error', done, { once: true })
-    void audio.play().catch(done)
+    void acquireMusicSource(STING_URLS[id], { signal: controller.signal })
+      .then(async (source) => {
+        if (
+          disposed ||
+          controller.signal.aborted ||
+          !stings.has(audio) ||
+          !enabled ||
+          blocked ||
+          document.hidden
+        ) {
+          source.release()
+          done()
+          return
+        }
+        sources.set(audio, source.release)
+        audio.src = source.url
+        mixer.duck(DUCK_TO, 250)
+        await audio.play()
+        if (controller.signal.aborted || !stings.has(audio)) clearAudio(audio)
+      })
+      .catch(done)
   }
   const stop = () => {
     cancelPending()
@@ -300,6 +342,9 @@ export function createMusicController(
           })
           .catch((reason: unknown) => {
             if (stale()) return
+            mixer.forget(playing.audio)
+            clearAudio(playing.audio)
+            current = null
             recordError(reason)
             publish()
           })
@@ -363,12 +408,13 @@ export function createMusicController(
     volume = Math.min(1, Math.max(0, value))
     savePreference(VOLUME_KEY, String(volume))
     mixer.setBaseVolume(volume)
-    for (const audio of stings) audio.volume = stingVolume()
+    for (const audio of stings.keys()) audio.volume = stingVolume()
     publish()
   }
   document.addEventListener('pointerdown', onGesture, true)
   document.addEventListener('keydown', onGesture, true)
   document.addEventListener('visibilitychange', onVisibility)
+  window.addEventListener('pagehide', stop)
   button.onclick = (event) => {
     event.stopPropagation()
     toggle()
@@ -403,6 +449,7 @@ export function createMusicController(
       document.removeEventListener('pointerdown', onGesture, true)
       document.removeEventListener('keydown', onGesture, true)
       document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('pagehide', stop)
       button.onclick = null
       stop()
       listeners.clear()

@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { MARGIN, PIXEL } from '../grid'
 import type { House } from './layout'
+import { setMaterialLow } from './glsl'
 
 // 地面光照图：一张和地面画布同尺寸的光（一格就是一个地图像素）。路灯、门灯、窗光、掀开屋顶后屋里的灯
 // 都画在这张图上，地面、墙和立牌按它受光，所以多少盏灯都只是一次取样，不再受点光源数量的限制。
@@ -160,6 +161,7 @@ export class LightMap {
     uRimRight: { value: THREE.Vector2 }
   }
   private sources: LightSource[] = []
+  private sourcesQueued = false
   private levels = new Float32Array(0)
   private lit = 0
   private open: ReadonlySet<string> = new Set()
@@ -243,6 +245,8 @@ export class LightMap {
   /** 换一整批光源（建场景时一次） */
   setSources(sources: LightSource[]) {
     this.sources = sources
+    this.sourcesQueued = this.low
+    if (this.low) return
     const n = sources.length
     const rect = new Float32Array(n * 4),
       params = new Float32Array(n * 4),
@@ -274,6 +278,7 @@ export class LightMap {
     this.geometry.setAttribute('iColor', new THREE.InstancedBufferAttribute(color, 3))
     this.geometry.instanceCount = n
     this.levels = new Float32Array(n)
+    this.dirty = true
     this.refresh()
   }
 
@@ -296,6 +301,7 @@ export class LightMap {
   }
 
   private refresh() {
+    if (this.low) return
     const params = this.geometry.getAttribute('iParams') as
       THREE.InstancedBufferAttribute | undefined
     if (!params) return
@@ -384,11 +390,13 @@ export class LightMap {
 
   /** 给材质接上光照图：outgoingLight 加上「颜色 × 灯光」，在云影之后，灯光不被云挡 */
   shade(material: THREE.Material, surface: LightSurface) {
+    setMaterialLow(material, this.low)
     const uniforms = this.uniforms
     const before = material.onBeforeCompile.bind(material)
     const beforeKey = material.customProgramCacheKey()
     material.onBeforeCompile = (shader, renderer) => {
       before(shader, renderer)
+      if (material.defines?.TOWN_LOW) return
       Object.assign(shader.uniforms, uniforms)
       const foot =
         surface === 'standee' || surface === 'canopy'
@@ -439,6 +447,14 @@ export class LightMap {
     }
     material.customProgramCacheKey = () => `${beforeKey}|lightmap:${surface}`
     return material
+  }
+
+  private low = false
+  setLowQuality(low: boolean) {
+    this.low = low
+    if (low) return
+    if (this.sourcesQueued) this.setSources(this.sources)
+    else this.refresh()
   }
 
   /** 太阳在画面上的方向（右、上）和轮廓光的颜色强度；镜头右手方向在地图上的朝向（找灯在哪边用） */

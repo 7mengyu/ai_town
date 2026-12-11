@@ -23,6 +23,7 @@ export function dissolvable(material: THREE.Material, uniforms: Dissolve) {
   const beforeKey = material.customProgramCacheKey()
   material.onBeforeCompile = (shader, renderer) => {
     before(shader, renderer)
+    if (material.defines?.TOWN_LOW) return
     Object.assign(shader.uniforms, uniforms)
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${DISSOLVE}`)

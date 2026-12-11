@@ -1,5 +1,10 @@
 import type { GameMap } from 'town-shared/gameMap'
 import type { MapDocument } from 'town-shared/mapDocument'
+import {
+  prepareEssentialImages,
+  type EssentialResourceProgress,
+} from 'town-shared/resources/essential'
+import { essentialImageUrls } from './essentialResources'
 import { dataFromDocument } from './assets'
 import type { Ground } from './map/pixel/terrain'
 import { prepareGround } from './map/pixel/prepareGround'
@@ -17,6 +22,8 @@ export function assertHd2dDocument(document: MapDocument) {
 export interface TownMapSetup {
   /** 切换地图或离开页面时停止准备，过期结果不创建场景。 */
   signal?: AbortSignal
+  onResourceProgress?: (progress: EssentialResourceProgress) => void
+  coverUrl?: string
   /** 有它才把运行期道具坐标交给小镇服务保存 */
   persistence?: { townId: string; mapHash: string }
   /** 非致命问题（坐标保存失败）的提示 */
@@ -57,12 +64,18 @@ export async function createMapRenderer(
   assertHd2dDocument(document)
   setup.signal?.throwIfAborted()
   const data = setup.data ?? dataFromDocument(document)
-  const ground =
+  const images = prepareEssentialImages(essentialImageUrls(document, setup.coverUrl), {
+    signal: setup.signal,
+    onProgress: setup.onResourceProgress,
+  })
+  const [, ground] = await Promise.all([
+    images,
     setup.ground ??
-    (await prepareGround(data.atlas, data.theme, {
-      hash: document.content_hash,
-      signal: setup.signal,
-    }))
+      prepareGround(data.atlas, data.theme, {
+        hash: document.content_hash,
+        signal: setup.signal,
+      }),
+  ])
   setup.signal?.throwIfAborted()
   return createTownMap(document, container, { ...setup, data, ground })
 }

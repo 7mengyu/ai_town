@@ -427,6 +427,34 @@ export function coastTexture(
   return map
 }
 
+const STATIC_HEADER = /* glsl */ `
+uniform sampler2D uDepth;
+uniform vec2 uOrigin;
+uniform vec2 uSize;
+uniform float uPixel;
+uniform vec3 uBand[6];
+uniform vec3 uSpringShallow;
+uniform vec3 uSpringDeep;
+varying vec2 vSeaPos;
+`
+
+// 一次取样保留浅滩、水域和陆地的辨识度。潮水玩法仍用同一位置的水深钩子。
+const STATIC_SURFACE = /* glsl */ `
+  vec2 cell = floor(vSeaPos / uPixel);
+  vec2 coastUV = ((cell + 0.5) * uPixel - uOrigin) / uSize;
+  vec4 coast = texture2D(uDepth, clamp(coastUV, 0.0, 1.0));
+  bool inside = all(greaterThanEqual(coastUV, vec2(0.0))) && all(lessThanEqual(coastUV, vec2(1.0)));
+  float d = inside ? coast.r * 255.0 : ${MAX_DEPTH.toFixed(1)};
+  float kind = floor(coast.g * 255.0 + 0.5);
+  bool open = !inside || kind == 1.0;
+  ${SEA_DEPTH_HOOK}
+  vec3 nearColor = mix(uBand[0], uBand[3], clamp(d / 8.0, 0.0, 1.0));
+  vec3 outer = mix(nearColor, uBand[5], clamp((d - 8.0) / 16.0, 0.0, 1.0));
+  if (!open && kind == 4.0) outer = mix(uSpringShallow, uSpringDeep, clamp(d / 14.0, 0.0, 1.0));
+  if (!open && kind == 5.0) outer = uBand[5];
+  diffuseColor.rgb = outer;
+`
+
 /** 外圈的材质：会动的海，或者干海床、冰原。coast 是 coastTexture 的贴图，画布左上角在世界坐标
  *  (-MARGIN, -MARGIN)；haze 是远景的海雾。time 是秒，sparkle 是闪光的多少（0～1，随昼夜和云量） */
 export function outerMaterial(
@@ -466,11 +494,27 @@ export function outerMaterial(
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, {
       uDepth: { value: coast },
-      uSeaTime: time,
       uOrigin: { value: new THREE.Vector2(-MARGIN, -MARGIN) },
       uSize: { value: new THREE.Vector2(pw * PIXEL, ph * PIXEL) },
       uPixel: { value: PIXEL },
       uBand: { value: theme.ground.outer.map((c) => new THREE.Color(c)) },
+    })
+    shader.vertexShader =
+      'varying vec2 vSeaPos;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\n  vSeaPos = (modelMatrix * vec4(transformed, 1.0)).xz;'
+      )
+    if (material.defines?.TOWN_LOW) {
+      Object.assign(shader.uniforms, {
+        uSpringShallow: { value: new THREE.Color('#76d2c8') },
+        uSpringDeep: { value: new THREE.Color('#187c96') },
+      })
+      shader.fragmentShader = STATIC_HEADER + shader.fragmentShader.replace('#include <map_fragment>', STATIC_SURFACE)
+      return
+    }
+    Object.assign(shader.uniforms, {
+      uSeaTime: time,
       uSalt: { value: new THREE.Color(theme.ground.outerSpot ?? theme.ground.outer[5]) },
       uSeaBand: { value: theme.ground.outer.map(raw) },
       uFoam: { value: raw(surface?.foam ?? '#000000') },
@@ -483,12 +527,6 @@ export function outerMaterial(
       ...reflection,
       ...trail,
     })
-    shader.vertexShader =
-      'varying vec2 vSeaPos;\n' +
-      shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        '#include <begin_vertex>\n  vSeaPos = (modelMatrix * vec4(transformed, 1.0)).xz;'
-      )
     const body = theme.outer === 'seabed' ? SEABED : theme.outer === 'ice' ? ICE : COLOR
     shader.fragmentShader =
       HEADER +
@@ -516,6 +554,7 @@ export function surfOnLand(
   const beforeKey = material.customProgramCacheKey()
   material.onBeforeCompile = (shader, renderer) => {
     before(shader, renderer)
+    if (material.defines?.TOWN_LOW) return
     Object.assign(shader.uniforms, {
       uCoast: { value: coast },
       uSeaTime: time,

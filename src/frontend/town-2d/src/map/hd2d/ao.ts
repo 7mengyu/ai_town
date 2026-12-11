@@ -128,6 +128,7 @@ export function wallAo(material: THREE.Material, top: number) {
   const beforeKey = material.customProgramCacheKey()
   material.onBeforeCompile = (shader, renderer) => {
     before(shader, renderer)
+    if (material.defines?.TOWN_LOW) return
     shader.uniforms.uWallTop = { value: top }
     shader.vertexShader =
       'varying float vAoHeight;\n' +

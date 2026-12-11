@@ -230,6 +230,10 @@ export class FrostlightLook implements GameModeLook {
   step(t: number) {
     return this.furnace?.step(t) ?? false
   }
+  setLowQuality(low: boolean) {
+    this.furnace?.setLowQuality(low)
+    this.syncFurnace()
+  }
   badges(): ReadonlyMap<string, Badge> {
     return new Map(
       (this.view?.people ?? [])

@@ -40,8 +40,17 @@ import { isWeatherKind } from 'town-shared/weather/types'
 import { villagerPortrait } from '../map/hd2d/villagerSprite'
 import { createStageCamera, stageCalm } from './camera'
 import { saveHandoff } from '../enterHandoff'
+import { resourceLoadingView } from '../resourceLoading'
+import { essentialImageUrls } from '../essentialResources'
+import { beginEssentialPreparation, prepareEssentialImages } from 'town-shared/resources/essential'
 // 小镇选择页：选中的小镇铺满窗口当背景，界面是游戏里那套白底零件——左下镇名、简介和「进入游戏」，
 // 最下面一排明信片（一个小镇一张，写着玩到第几天、住了几个人）。预览不启动世界。
+const initialResources = new AbortController()
+const releaseInitialPreparation = beginEssentialPreparation({ signal: initialResources.signal })
+void prepareEssentialImages(essentialImageUrls(), { signal: initialResources.signal }).catch(
+  () => {}
+)
+window.addEventListener('pagehide', () => initialResources.abort(), { once: true })
 installPlatform()
 installSelects()
 // 顶上是风景，压着深色：系统栏用浅色的字
@@ -225,7 +234,13 @@ const launcherMusic = createMusicController(
   query<HTMLButtonElement>(document, '#launcher-music-toggle'),
   { first: 'title-overture', showTemporaryTitle: false }
 )
-launcherMusic.setChoice(titleChoice(MUSIC_TRACKS))
+let initialMusicReady = false
+function startTitleMusic() {
+  releaseInitialPreparation()
+  if (initialMusicReady) return
+  initialMusicReady = true
+  launcherMusic.setChoice(titleChoice(MUSIC_TRACKS))
+}
 const musicPlayer = createMusicPlayer(launcherMusic, {
   host: query(document, '.launcher-music'),
   placement: 'home',
@@ -279,7 +294,10 @@ function dropPendingPreview() {
   pending.map.dispose()
   pending.host.remove()
 }
-window.addEventListener('pagehide', dropPendingPreview, { once: true })
+window.addEventListener('pagehide', () => {
+  ++request
+  dropPendingPreview()
+})
 function dropPreview(key: string) {
   const preview = previews.get(key)
   if (!preview) return
@@ -473,12 +491,16 @@ async function select(map: MapEntry) {
     clearTimeout(coverTimer)
     cover.hidden = true
     finishPreview(map)
+    startTitleMusic()
     warmSelectedGame(map)
     return
   }
   showCover(map.id)
   $('preview-state').hidden = false
-  $('preview-state').textContent = '正在加载预览…'
+  const preparation = new AbortController()
+  preparingPreview = preparation
+  const releasePreparation = beginEssentialPreparation({ signal: preparation.signal })
+  const loading = resourceLoadingView($('preview-state'), preparation.signal)
   // 先把选中状态画出来再干重活；连点时只建最后一张预览
   await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 120)))
   if (current !== request) return
@@ -497,15 +519,22 @@ async function select(map: MapEntry) {
     host.className = 'map-preview-scene'
     $('map-preview').append(host)
     let rendered: GameMap
-    const preparation = new AbortController()
-    preparingPreview = preparation
     try {
-      rendered = await createMapRenderer(mapDocument, host, { signal: preparation.signal })
+      rendered = await createMapRenderer(mapDocument, host, {
+        signal: preparation.signal,
+        coverUrl: coverOf(map.id),
+        onResourceProgress(progress) {
+          if (current !== request || preparation.signal.aborted) return
+          loading.progress(progress)
+          if (progress.done === progress.total) {
+            releasePreparation()
+            startTitleMusic()
+          }
+        },
+      })
     } catch (error) {
       host.remove()
       throw error
-    } finally {
-      if (preparingPreview === preparation) preparingPreview = undefined
     }
     // 近处虚掉，镇名和明信片压在虚掉的地方；玩家在设定里关了失焦模糊就照关
     if (storedDepthBlur() !== 'off') rendered.setDepthBlur?.('cinema')
@@ -532,12 +561,17 @@ async function select(map: MapEntry) {
     // 没有摘要时不能判断内容是否变化，只在本次选中期间保留。
     const cacheKey = key || `${map.id}:request:${current}`
     previews.set(cacheKey, pending)
+    releasePreparation()
     finishPreview(map, true)
   } catch (error) {
     if (current === request) {
+      preparation.abort()
+      startTitleMusic()
       $('preview-state').textContent = errorText(error)
       retry.hidden = false
     }
+  } finally {
+    if (preparingPreview === preparation) preparingPreview = undefined
   }
 }
 
@@ -638,7 +672,10 @@ async function buildPrefab(prefab: Prefab) {
     await refresh(id)
   } catch (error) {
     building = false
-    if (current === request) $('preview-state').textContent = errorText(error)
+    if (current === request) {
+      startTitleMusic()
+      $('preview-state').textContent = errorText(error)
+    }
   }
 }
 
@@ -682,6 +719,7 @@ async function refresh(id?: string) {
     if (!initial && prefab && admin) await buildPrefab(prefab)
     else if (initial ?? maps[0]) await select(initial ?? maps[0]!)
     else {
+      startTitleMusic()
       $('selection-status').textContent = '请选择小镇'
       $('pause-status').textContent = ''
       const previewStatus = $('preview-state')
@@ -692,6 +730,7 @@ async function refresh(id?: string) {
     return true
   } catch (error) {
     if (revision !== mapListRevision) return false
+    startTitleMusic()
     $('selection-status').textContent = '小镇列表加载失败'
     $('pause-status').textContent = errorText(error)
     $('pause-retry').hidden = false
@@ -763,7 +802,10 @@ function cancelLeaving() {
   enter.disabled = deleting || !selected?.available
 }
 window.addEventListener('pageshow', (event) => {
-  if (event.persisted) cancelLeaving()
+  if (event.persisted) {
+    cancelLeaving()
+    if (selected && !shownPreview()) void select(selected)
+  }
 })
 enter.onclick = async () => {
   if (!selected?.available || deleting || leaving) return

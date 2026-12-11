@@ -45,6 +45,9 @@ else {
       const [entry, { startGame }] = await Promise.all([openMap(id), import('./main')])
       $('game-loading-message').textContent = '正在读取地图与场景缓存'
       const map = await startGame(entry)
+      // 场景在加载层后面先取得尺寸，再等 ready 收起加载层。
+      $('obs-view').hidden = false
+      if (!handoff) await map.ready
       if (handoff) {
         // 地图在垫着的画面底下建：等立体场景画出来（最多等 8 秒）再淡出，不露出半成品
         $('obs-view').hidden = false

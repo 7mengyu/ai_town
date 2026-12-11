@@ -196,6 +196,7 @@ export class Villagers {
   private texelPx = 2
   /** 要求减少动画 */
   private calm = false
+  private low = false
   /** 风：立牌上最软的东西在 (x, z) 此刻往画面右边摆几格 */
   private sway: (x: number, z: number) => number = () => 0
   /** 天上有东西可看（晴夜的星星、飘下来的雪） */
@@ -268,19 +269,23 @@ export class Villagers {
         changed = true
       }
       if (v.mesh.visible !== p.visible) changed = true
-      v.mesh.visible = v.contact.visible = p.visible
+      v.mesh.visible = p.visible
+      v.contact.visible = p.visible && !this.low
       if (v.faceToward?.[0] !== p.faceToward?.[0] || v.faceToward?.[1] !== p.faceToward?.[1])
         changed = true
       v.faceToward = p.faceToward
-      this.cue(v, p.cue ?? {})
+      if (this.cue(v, p.cue ?? {})) changed = true
       if (p.live) {
         // 时间轴上只留名册的最新位置：名字、心声泡按它和立牌的差跟着立牌（见 lag）
+        const last = v.path[v.path.length - 1]
+        if (!v.live || last.x !== p.x || last.y !== p.y) changed = true
         v.live = true
         v.path = [{ t: this.latest, x: p.x, y: p.y }]
         continue
       }
       // 不再操控（交还、退出）：从现在的位置接回名册的时间轴
       if (v.live) {
+        changed = true
         v.live = undefined
         v.path = [{ t: this.latest, x: v.at[0], y: v.at[1] }]
       }
@@ -303,6 +308,7 @@ export class Villagers {
         changed = true
       }
     // 同一场聊天里，有人开口：别的人在听，说到喜欢的话题眼睛发亮
+    if (this.low) return changed
     const chats = new Set([...this.all.values()].map((v) => v.cue.chat))
     for (const id of this.heard.keys()) if (!chats.has(id)) this.heard.delete(id)
     for (const v of this.all.values()) {
@@ -327,6 +333,13 @@ export class Villagers {
   private cue(v: Villager, cue: Cue) {
     const before = v.cue
     v.cue = cue
+    if (this.low) {
+      const previous = before.conditions ?? []
+      const current = cue.conditions ?? []
+      return before.verb !== cue.verb || before.dead !== cue.dead || before.down !== cue.down ||
+        before.needs?.fullness !== cue.needs?.fullness || previous.length !== current.length ||
+        previous.some((p, i) => p.kind !== current[i].kind || p.severity !== current[i].severity)
+    }
     const now = performance.now()
     if (cue.speech && cue.speech.key !== before.speech?.key)
       v.talk = { at: now, text: cue.speech.text, liked: likes(cue.persona, cue.speech.text) }
@@ -479,13 +492,6 @@ export class Villagers {
     return false
   }
 
-  /** 玩家操控的人还在动（在走，或在和服务端校正）：场景要每帧都画，不等节拍 */
-  liveActive() {
-    if (!this.motion?.active()) return false
-    for (const v of this.all.values()) if (v.live) return true
-    return false
-  }
-
   /** 还有人没走到最新位置：定时器据此决定要不要再画一帧 */
   active() {
     for (const v of this.all.values()) {
@@ -507,7 +513,7 @@ export class Villagers {
 
   /** 走过的距离够一步了：落一个脚印 */
   private footfall(v: Villager) {
-    if (v.walked < v.nextStep || !v.mesh.visible) return
+    if (this.low || v.walked < v.nextStep || !v.mesh.visible) return
     v.nextStep = v.walked + STEP
     v.leftFoot = !v.leftFoot
     const [fx, fy] = v.facing
@@ -524,6 +530,12 @@ export class Villagers {
   drawnAt(id: string): [number, number] | undefined {
     const v = this.all.get(id)
     return v?.mesh.visible ? [v.at[0] + v.offset[0], v.at[1] + v.offset[1]] : undefined
+  }
+
+  /** 同一帧像素也可由平面地图显示。贴图行从脚底向上排列。 */
+  sprite(id: string) {
+    const v = this.all.get(id)
+    return v && { data: v.data, key: v.drawn, visible: v.mesh.visible }
   }
 
   /** 立牌比名册里的位置落后多少（地图单位）：名字和心声泡按它跟着立牌平移 */
@@ -551,18 +563,22 @@ export class Villagers {
     return [(b.x - a.x) * k, (b.y - a.y) * k]
   }
 
-  /** 每帧画之前调用（now 是这一帧的时刻）：摆到播放时刻的位置，更新朝向，画好每人这一帧；
-   *  有人走动时返回 true */
-  step(now: number) {
+  /** 低档静止时只维护名册播放时钟，后来到的移动仍按原缓冲播放。 */
+  advanceClock(now: number) {
     const dt = Math.min(100, Math.max(0, now - this.last))
     this.last = now
     this.play = Math.min(this.latest, this.play + dt * this.rate)
+  }
+
+  /** 每帧画之前调用：摆到播放时刻的位置，更新朝向和贴图；有人走动时返回 true。 */
+  step(now: number) {
+    this.advanceClock(now)
     let changed = false
     for (const v of this.all.values()) {
       if (v.live) {
         if (this.stepLive(v, now)) changed = true
         this.frame(v, now)
-        this.stepBeam(v, now)
+        if (!this.low) this.stepBeam(v, now)
         continue
       }
       while (v.path.length > 1 && v.path[1].t <= this.play) v.path.shift()
@@ -578,7 +594,7 @@ export class Villagers {
       if (v.moving) v.facing = [sx, sy]
       else {
         this.turnToward(v)
-        this.lookAround(v, now)
+        if (!this.low) this.lookAround(v, now)
       }
       this.face(v)
       if (d > 0) {
@@ -588,7 +604,7 @@ export class Villagers {
         changed = true
       }
       this.frame(v, now)
-      this.stepBeam(v, now)
+      if (!this.low) this.stepBeam(v, now)
     }
     this.stepSpot(now)
     return changed
@@ -656,9 +672,33 @@ export class Villagers {
     this.sway = sway
   }
 
+  setLowQuality(low: boolean) {
+    this.low = low
+    this.prints.length = 0
+    this.heard.clear()
+    for (const v of this.all.values()) {
+      v.drawn = ''
+      v.contact.visible = v.mesh.visible && !low
+      if (!low) {
+        this.moveTo(v, ...v.at)
+        continue
+      }
+      v.react = []
+      v.sign = v.quirk = v.talk = v.hear = v.revived = undefined
+      if (v.beam) {
+        this.scene.remove(v.beam)
+        ;(v.beam.material as THREE.Material).dispose()
+        v.beam = undefined
+      }
+    }
+  }
+
   /** 镜头看得见的范围（地图坐标，已留出一圈余量）：范围外的人不重画贴图 */
   setView(x0: number, y0: number, x1: number, y1: number) {
+    const [left, top, right, bottom] = this.view
+    if (x0 === left && y0 === top && x1 === right && y1 === bottom) return false
     this.view = [x0, y0, x1, y1]
+    return true
   }
   private view: [number, number, number, number] = [-Infinity, -Infinity, Infinity, Infinity]
 
@@ -670,7 +710,7 @@ export class Villagers {
     const [px, py] = [v.at[0] + v.offset[0], v.at[1] + v.offset[1]]
     if (px < vx0 || px > vx1 || py < vy0 || py > vy1) return
     // 天好时在外面刚迈开步，五个人里约有一个哼一句
-    if (v.moving && !v.strolling && this.climate.fine && !v.cue.indoors && !v.cue.verb)
+    if (!this.low && v.moving && !v.strolling && this.climate.fine && !v.cue.indoors && !v.cue.verb)
       if (hashString(`${v.id}${Math.floor(now / 20000)}`) % 5 === 0) this.signal(v, 'note', now)
     v.strolling = v.moving
     if (v.talk && now - v.talk.at > talkMs(v.talk.text)) v.talk = undefined
@@ -680,25 +720,28 @@ export class Villagers {
       dir: v.dir,
       moving: v.moving,
       stride: v.walked / STRIDE,
-      lively: !this.calm && this.texelPx >= 1,
-      wind: this.sway(v.mesh.position.x, v.mesh.position.z),
-      look: v.gazeAt,
-      sky: this.sky,
+      simple: this.low,
+      lively: !this.low && !this.calm && this.texelPx >= 1,
+      wind: this.low ? 0 : this.sway(v.mesh.position.x, v.mesh.position.z),
       pose: v.cue.verb ? poseOf(v.cue.verb) : undefined,
-      mood: this.moodNow(v, now),
-      talk: v.talk,
-      hear: v.hear,
       body: bodyOf(v.cue),
-      wear: this.wearOf(v),
-      sign: this.signNow(v, now),
       badge: this.badges.get(v.id),
-      revived: v.revived,
     }
-    // 没伞淋雨的人小跑：脚步比走过的路快；走得慢的人步子慢
-    if (m.wear?.cover) m.stride *= 1.4
-    else if (v.cue.persona && SLOW_WALKERS.has(v.cue.persona)) m.stride *= 0.75
-    m.quirk = this.quirkNow(v, now, m.lively)
-    m.close = this.texelPx >= 3
+    if (!this.low) {
+      m.look = v.gazeAt
+      m.sky = this.sky
+      m.mood = this.moodNow(v, now)
+      m.talk = v.talk
+      m.hear = v.hear
+      m.wear = this.wearOf(v)
+      m.sign = this.signNow(v, now)
+      m.revived = v.revived
+      // 没伞淋雨的人小跑：脚步比走过的路快；走得慢的人步子慢
+      if (m.wear?.cover) m.stride *= 1.4
+      else if (v.cue.persona && SLOW_WALKERS.has(v.cue.persona)) m.stride *= 0.75
+      m.quirk = this.quirkNow(v, now, m.lively)
+      m.close = this.texelPx >= 3
+    }
     m.pick = v.id === this.picked ? 'pick' : v.id === this.hovered ? 'hover' : undefined
     const f = v.acting.frame(m)
     v.crown =
@@ -706,9 +749,9 @@ export class Villagers {
     const key = frameKey(f)
     if (key === v.drawn) return
     v.drawn = key
-    v.rig.draw(f, v.data, v.normals)
+    v.rig.draw(f, v.data, this.low ? undefined : v.normals)
     v.map.needsUpdate = true
-    v.normalMap.needsUpdate = true
+    if (!this.low) v.normalMap.needsUpdate = true
   }
 
   /** 站着没事做（没在走、没用道具、没聊天、没倒下）超过 8 秒，隔一阵演一段自己的小动作 */
@@ -751,7 +794,7 @@ export class Villagers {
     if (!v || !spot.visible) return
     spot.position.set(v.at[0] + v.offset[0], 0.5, v.at[1] + v.offset[1])
     const material = spot.material as THREE.MeshBasicMaterial
-    material.opacity = this.calm ? 0.75 : 0.62 + 0.18 * Math.sin(now / 420)
+    material.opacity = this.low || this.calm ? 0.75 : 0.62 + 0.18 * Math.sin(now / 420)
   }
   private readonly spot = selectionSpot()
 
@@ -853,6 +896,7 @@ export class Villagers {
     shadeVillager(mesh.material as THREE.Material, normalMap)
     this.scene.add(mesh)
     const contact = new THREE.Mesh(this.contactGeometry, this.contactMaterial)
+    contact.visible = p.visible && !this.low
     contact.layers.set(REFLECTION_SKIP)
     contact.renderOrder = 1
     this.scene.add(contact)
@@ -902,7 +946,7 @@ export class Villagers {
     const up = this.lift(x + v.offset[0], y + v.offset[1])
     stand(v.mesh, x + v.offset[0], y + v.offset[1], this.tilt, PIXEL)
     v.mesh.position.y += up
-    v.contact.position.set(x + v.offset[0], 0.35 + up, y + v.offset[1])
+    if (!this.low) v.contact.position.set(x + v.offset[0], 0.35 + up, y + v.offset[1])
   }
 
   private face(v: Villager) {

@@ -205,6 +205,8 @@ test('异步渲染入口优先复用setup.ground，取消后不构造过期场�
         },
       },
       './map/pixel/prepareGround': { prepareGround: () => prepared.promise },
+      './essentialResources': { essentialImageUrls: () => [] },
+      'town-shared/resources/essential': { prepareEssentialImages: async () => {} },
     }
   )('mapRenderers.ts')
   const document = { content_hash: 'test-hash', origin: 'builtin' }
@@ -431,6 +433,8 @@ test('游戏离开页面在地形准备完成前取消，不建立世界外壳',
       'town-shared/audio/scene': { musicWorldOf() {} },
       'town-shared/dom': { $() {} },
       './assets': { loadDocument: () => reading.promise, dataFromDocument: () => ({}) },
+      './resourceLoading': { resourceLoadingView: () => ({ progress() {} }) },
+      './launcher/covers': { coverOf() {} },
       './mapRenderers': {
         createMapRenderer() {
           constructed++

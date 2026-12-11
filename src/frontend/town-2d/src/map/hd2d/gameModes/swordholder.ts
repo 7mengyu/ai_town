@@ -42,6 +42,7 @@ export class SwordholderLook implements GameModeLook {
   private layer: HTMLElement | null = null
   private view: SwordholderView | null = null
   private drop: Droplet | null = null
+  private low = false
   private landmark: ((locale: string) => { x: number; z: number } | null) | null = null
   /** 看到结局的那一刻（毫秒）；一打开就已经有结局时为 0，结局卡不再等 */
   private endingSeen = -1
@@ -63,6 +64,12 @@ export class SwordholderLook implements GameModeLook {
 
   step(t: number) {
     return this.drop?.step(t) ?? false
+  }
+
+  setLowQuality(low: boolean) {
+    this.low = low
+    this.drop?.setLowQuality(low)
+    if (this.view?.ending) this.render()
   }
 
   apply(view: GameModeView | null) {
@@ -283,7 +290,7 @@ export class SwordholderLook implements GameModeLook {
   private ending(v: SwordholderView) {
     const failed = v.ending === 'failed'
     const box = el('div', '', failed ? 'sh-ending failed' : 'sh-ending')
-    if (this.endingSeen > 0) {
+    if (!this.low && this.endingSeen > 0) {
       const wait = ENDING_DELAY - (performance.now() - this.endingSeen) / 1000
       if (wait > 0) box.style.animationDelay = `${wait.toFixed(2)}s`
       else box.style.animation = 'none'

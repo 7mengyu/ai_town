@@ -47,6 +47,7 @@ export class FrostlightFurnace {
   private lamp = new THREE.PointLight(0xffad5a, 15, 1100, 0.5)
   private steam: THREE.Mesh[] = []
   private view: FrostlightView | null = null
+  private low = false
 
   constructor(scene: THREE.Scene) {
     const hearth = new THREE.Mesh(
@@ -180,21 +181,25 @@ export class FrostlightFurnace {
     this.group.visible = false
     scene.add(this.group)
   }
+  setLowQuality(low: boolean) {
+    this.low = low
+  }
   set(view: FrostlightView | null, spot: { x: number; z: number } | null) {
     this.view = view
     this.group.visible = !!view && !!spot
     if (spot) this.group.position.set(spot.x, 0, spot.z)
     if (!view) return
     const lit = view.heat > 0 && view.fuel > 0 && view.ending?.kind !== 'frozen'
-    this.flames.visible = lit
+    this.flames.visible = lit && !this.low
+    this.lamp.visible = !this.low
     this.lamp.intensity = lit ? 9 + view.heat * 4 : 0
-    this.halo.visible = lit
+    this.halo.visible = lit && !this.low
     this.ring.visible = lit
     this.ring.scale.setScalar(0.82 + view.heat * 0.075)
     this.halo.scale.setScalar(0.85 + view.heat * 0.1)
     this.fire.color.setHex(!lit ? 0x322a29 : view.heat === 3 ? 0xff5937 : 0xffb343)
     this.glow.color.setHex(view.heat === 3 ? 0xff5b2e : 0xff902e)
-    for (const puff of this.steam) puff.visible = lit
+    for (const puff of this.steam) puff.visible = lit && !this.low
   }
   step(t: number) {
     if (!this.group.visible || !this.view || !this.flames.visible) return false

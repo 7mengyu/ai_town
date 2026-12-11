@@ -167,6 +167,7 @@ export class Droplet {
   private readonly target = new THREE.Vector3()
   private readonly start = new THREE.Vector3()
   private aimed = false
+  private low = false
   private state: DropState = { kind: 'none' }
   /** 此刻画在全程的哪儿：朝来袭的进度追过去，免得跳 */
   private shown = 0
@@ -222,6 +223,17 @@ export class Droplet {
   set(state: DropState) {
     const before = this.state
     this.state = state
+    if (this.low) {
+      const visible = this.aimed && state.kind === 'coming'
+      this.group.visible = this.drop.visible = visible
+      for (const o of [this.halo, this.flash, ...this.trail, ...this.rings, ...this.puffs]) o.visible = false
+      if (visible) {
+        this.shown = reach(state.progress)
+        this.along(this.shown, this.drop.position)
+        ;(this.drop.material as THREE.SpriteMaterial).opacity = 1
+      }
+      return
+    }
     if (state.kind === 'coming' && before.kind !== 'coming') {
       // 刚响警报：从远处冲进来；打开页面时已经在来袭：直接在它该在的地方
       this.alarm = state.fresh ? this.last : -1
@@ -231,6 +243,14 @@ export class Droplet {
       this.since = state.fresh ? this.last : -1
       this.from = before.kind === 'coming' ? this.shown : REACH
     }
+  }
+
+  setLowQuality(low: boolean) {
+    this.low = low
+    this.away = false
+    this.alarm = this.since = -1
+    this.last = 0
+    this.set(this.state)
   }
 
   /** 全程上 p 处的位置 */
@@ -253,6 +273,7 @@ export class Droplet {
   }
   /** 推进一拍（t 秒）；画面有变化时返回 true */
   step(t: number): boolean {
+    if (this.low) return false
     const dt = this.last ? Math.min(0.1, t - this.last) : 0
     this.last = t
     const s = this.state

@@ -5,7 +5,7 @@ import { MATERIAL_STEP } from './villagerRig'
 // 和颜色一起上传。这里改立牌的着色器：太阳光按法线分三档明暗（皮肤、金属各有各的档），头发多一圈高光、
 // 金属多一个闪点，逆光时皮肤边上透一点暖色；夜里给人一个最暗下限（约原色的四成，偏一点蓝），离灯最远的人
 // 也看得清轮廓，傍晚站在房子阴影里的人脸也不发灰。原画自带的明暗不动，只在太阳那份光上乘一档；
-// 选中、悬停的描边不受光。画质低、中档不接（见 Villagers.setDetail）
+// 选中、悬停的描边不受光。低档只留夜间亮度下限。
 
 /** 所有村民共用：太阳在画面上的方向（右、上、朝镜头），太阳有多亮（0 夜里～1 白天），夜里保底的程度 */
 export const villagerLight = {
@@ -70,6 +70,14 @@ export function shadeVillager(material: THREE.Material, normals: THREE.Texture) 
   const beforeKey = material.customProgramCacheKey()
   material.onBeforeCompile = (shader, renderer) => {
     before(shader, renderer)
+    if (material.defines?.TOWN_LOW) {
+      shader.uniforms.uFloor = villagerLight.uFloor
+      shader.uniforms.uFloorTint = villagerLight.uFloorTint
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <map_pars_fragment>', '#include <map_pars_fragment>\nuniform float uFloor;\nuniform vec3 uFloorTint;')
+        .replace('#include <opaque_fragment>', 'outgoingLight = max(outgoingLight, diffuseColor.rgb * uFloor + uFloorTint);\n#include <opaque_fragment>')
+      return
+    }
     Object.assign(shader.uniforms, villagerLight, { uNormals: { value: normals } })
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>\n${MATERIALS}`)

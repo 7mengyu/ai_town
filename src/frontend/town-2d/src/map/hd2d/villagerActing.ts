@@ -175,6 +175,8 @@ export interface Moment {
   stride: number
   /** 可以做呼吸、眨眼、眼珠、头发、手上的动作这些小动作 */
   lively: boolean
+  /** 低档按当前朝向直接换帧，走路保留步态。 */
+  simple?: boolean
   /** 最软的头发此刻往画面右边摆几格（小数，负数往左） */
   wind: number
   /** 在看的方向；没有就随便看看 */
@@ -506,14 +508,14 @@ export class Acting {
       // 侧面走的时候头发往身后飘一格
       trail = -forward
       // 起步：头往前探一格（正面背面看不出前后，就低一下头）
-      if (m.now - this.startAt < LEAN_MS) {
+      if (!m.simple && m.now - this.startAt < LEAN_MS) {
         if (forward) headDx = forward
         else headDy = Math.max(headDy, bodyDy + 1)
       }
     } else {
       // 停下：头发顺着惯性往前甩一下再回来
       const k = m.now - this.stopAt
-      if (k < SETTLE_MS) {
+      if (!m.simple && k < SETTLE_MS) {
         const swing = k < SETTLE_MS / 2 ? 1 : -1
         if (forward) trail = swing * forward
         else bounce = swing > 0 ? 1 : 0
@@ -547,7 +549,7 @@ export class Acting {
     let bodyView = view,
       bodyFlip = flip,
       turn: HeadTurn | undefined
-    if (!posedNow && this.turn && m.now - this.turn.at < TURN_MS) {
+    if (!m.simple && !posedNow && this.turn && m.now - this.turn.at < TURN_MS) {
       const [fromView, fromFlip] = VIEW[this.turn.from]
       const mid = MIDWAY[`${this.turn.from}${m.dir}`]
       const [headView, headFlip] = mid ? VIEW[mid] : [view, flip]

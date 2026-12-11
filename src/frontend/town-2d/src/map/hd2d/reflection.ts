@@ -146,6 +146,7 @@ export function wetReflection(
   const beforeKey = material.customProgramCacheKey()
   material.onBeforeCompile = (shader, renderer) => {
     before(shader, renderer)
+    if (material.defines?.TOWN_LOW) return
     Object.assign(shader.uniforms, uniforms)
     shader.vertexShader =
       'varying vec3 vReflWorld;\n' +

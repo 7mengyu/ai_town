@@ -5,6 +5,8 @@ import { musicWorldOf } from 'town-shared/audio/scene'
 import { $ } from 'town-shared/dom'
 import { loadDocument, dataFromDocument } from './assets'
 import { createMapRenderer } from './mapRenderers'
+import { resourceLoadingView } from './resourceLoading'
+import { coverOf } from './launcher/covers'
 
 /** 加载 HD-2D 地图，启动居民、化身与共用界面。重演录像时（replay/boot.ts）地图由调用方递进来、
  *  连接换成录像，也不把道具坐标交给小镇服务保存。 */
@@ -22,6 +24,7 @@ export async function startGame(
     dispose?.()
   }
   window.addEventListener('pagehide', leave, { once: true })
+  const loading = resourceLoadingView($('game-loading-message'), control.signal)
   try {
     const doc = replay?.document ?? (await loadDocument(selectedMap.id, selectedMap.mapHash))
     control.signal.throwIfAborted()
@@ -30,6 +33,8 @@ export async function startGame(
       persistence: replay ? undefined : { townId: selectedMap.id, mapHash: selectedMap.mapHash },
       data,
       signal: control.signal,
+      coverUrl: coverOf(selectedMap.id),
+      onResourceProgress: loading.progress,
     })
     dispose = () => map.dispose()
     const shell = startGameShell(selectedMap, map, data.topology, data.decorate, {
@@ -43,6 +48,7 @@ export async function startGame(
     }
     return map
   } catch (error) {
+    control.abort()
     dispose?.()
     window.removeEventListener('pagehide', leave)
     throw error

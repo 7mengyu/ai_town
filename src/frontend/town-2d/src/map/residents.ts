@@ -6,7 +6,10 @@ import { residentOffsets, type Room } from './residentLayout'
 import { ThoughtBubbles } from './bubbles'
 import { el } from 'town-shared/svg'
 import { portraitFor, portraitKey, registerPortraits } from 'town-shared/portraits'
-import { VILLAGER_HALF, villagerArt, villagerPortrait } from './hd2d/villagerSprite'
+import { PIXEL } from './grid'
+import { RIG_H, RIG_W } from './hd2d/villagerRig'
+import type { Villagers } from './hd2d/villagers'
+import { VILLAGER_SCALE, VILLAGER_HALF, villagerArt, villagerPortrait } from './hd2d/villagerSprite'
 import { avatarLookKey } from './hd2d/avatarLooks'
 import { standUpright, uprightRatio } from './upright'
 import { ResidentGroups, type GroupMember } from './residentGroups'
@@ -24,6 +27,7 @@ const VERB_ICONS: Record<VerbKind, string> = {
 interface Villager {
   g: SVGGElement
   /** 立体场景里的点击区：透明的身形框，和像素小人一样大 */
+  flat?: { box: SVGForeignObjectElement; ctx: CanvasRenderingContext2D; image: ImageData; key: string; source?: Uint8Array }
   hit: SVGRectElement
   mark: SVGGElement
   portrait: SVGImageElement
@@ -125,6 +129,46 @@ export class ResidentLayer {
     const [dx, dy] = lag ?? [0, 0]
     if (Math.abs(dx) + Math.abs(dy) < 0.01) v.g.removeAttribute('transform')
     else v.g.setAttribute('transform', `translate(${dx.toFixed(2)},${dy.toFixed(2)})`)
+  }
+
+  paintSprite(id: string, sprite: ReturnType<Villagers['sprite']>) {
+    const v = this.villagers.get(id)
+    const pos = this.positions.get(id)
+    if (!v || !pos || !sprite?.visible || !sprite.key) return
+    const unit = PIXEL * VILLAGER_SCALE
+    if (!v.flat) {
+      const box = el('foreignObject', { width: RIG_W * unit, height: RIG_H * unit,
+        'pointer-events': 'none', class: 'flat-resident' })
+      const canvas = document.createElement('canvas')
+      canvas.width = RIG_W
+      canvas.height = RIG_H
+      const ctx = canvas.getContext('2d')
+      if (!ctx) throw new Error('无法分配兼容画面的人物画布')
+      const image = ctx.createImageData(RIG_W, RIG_H)
+      box.append(canvas)
+      v.g.prepend(box)
+      v.flat = { box, ctx, image, key: '' }
+      box.setAttribute('x', String(pos[0] - RIG_W * unit / 2))
+      box.setAttribute('y', String(pos[1] - RIG_H * unit))
+    }
+    const flat = v.flat
+    if (flat.key === sprite.key && flat.source === sprite.data) return
+    const stride = RIG_W * 4
+    for (let row = 0; row < RIG_H; row++) {
+      const from = (RIG_H - 1 - row) * stride
+      flat.image.data.set(sprite.data.subarray(from, from + stride), row * stride)
+    }
+    flat.ctx.putImageData(flat.image, 0, 0)
+    flat.key = sprite.key
+    flat.source = sprite.data
+  }
+
+  clearSprites() {
+    for (const v of this.villagers.values()) {
+      v.flat?.box.remove()
+      v.flat = undefined
+      v.g.removeAttribute('transform')
+    }
   }
 
   /** 被屋顶盖住的人只留名字和状态，头像藏起来 */
@@ -261,6 +305,11 @@ export class ResidentLayer {
       'transform',
       `translate(${x},${y})${s === 1 && sy === 1 ? '' : ` scale(${s},${sy})`}`
     )
+    if (v.flat) {
+      const unit = PIXEL * VILLAGER_SCALE
+      v.flat.box.setAttribute('x', String(x - RIG_W * unit / 2))
+      v.flat.box.setAttribute('y', String(y - RIG_H * unit))
+    }
     const body = this.bodyRect([x, y])
     for (const key of ['x', 'y', 'width', 'height'] as const)
       v.hit.setAttribute(key, String(body[key]))

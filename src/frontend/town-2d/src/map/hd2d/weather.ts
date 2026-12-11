@@ -8,7 +8,7 @@ import {
 import { MARGIN, PIXEL } from '../grid'
 import { noise, rng } from '../pixel/noise'
 import { WEATHER_LEVELS, type WeatherLevels } from '../weatherLevels'
-import { hashNoise } from './glsl'
+import { hashNoise, setMaterialLow } from './glsl'
 import { REFLECTION_SKIP, wetReflection, type Reflection } from './reflection'
 
 // 立体场景里的天气：雨丝、落地水花、雪花、落叶是场景里的粒子；地面变湿、积水、积雪、云影和树随风摆
@@ -263,6 +263,7 @@ export class Weather3D {
   private readonly leaves: THREE.Points
   private readonly puddles: THREE.Mesh
   private readonly wetMaterials: THREE.MeshPhongMaterial[] = []
+  private low = false
   private prefs = readWeatherPreferences()
   private readonly reduceMotion = matchMedia('(prefers-reduced-motion: reduce)')
   private readonly abort = new AbortController()
@@ -391,8 +392,19 @@ export class Weather3D {
   /** 世界天气；刚打开时直接到位，之后几秒内过渡 */
   setKind(kind: WeatherKind | undefined) {
     this.kind = kind && kind in WEATHER_LEVELS ? kind : 'clear'
-    if (!this.started) Object.assign(this.now, WEATHER_LEVELS[this.kind])
+    if (!this.started || this.low) Object.assign(this.now, WEATHER_LEVELS[this.kind])
     this.started = true
+  }
+
+  /** 画质临时关掉天气画面，天气类型和玩家设置仍各自生效。 */
+  setLowQuality(low: boolean) {
+    this.low = low
+    if (!low) return
+    Object.assign(this.now, WEATHER_LEVELS[this.kind])
+    for (const o of [this.rain, this.splash, this.snow, this.leaves, this.puddles]) o.visible = false
+    for (const m of this.wetMaterials) m.specular.setScalar(0)
+    this.flash = 0
+    this.nextFlash = 0
   }
 
   /** 选镇页赏景：时刻和天气是玩家拖着选的，没有经过的游戏时间可以累积。之后湿度和积雪在 step 里
@@ -463,6 +475,7 @@ export class Weather3D {
     material: THREE.MeshLambertMaterial | THREE.MeshPhongMaterial | THREE.MeshStandardMaterial,
     surface: SurfaceWeather
   ) {
+    setMaterialLow(material, this.low)
     if (material instanceof THREE.MeshPhongMaterial && surface.wet > 0.5)
       this.wetMaterials.push(material)
     const shared = this.shared
@@ -472,6 +485,7 @@ export class Weather3D {
     const beforeKey = material.customProgramCacheKey()
     material.onBeforeCompile = (shader, renderer) => {
       before(shader, renderer)
+      if (material.defines?.TOWN_LOW) return
       Object.assign(shader.uniforms, shared, {
         uSnowFactor: { value: surface.snow },
         uWetFactor: { value: surface.wet },

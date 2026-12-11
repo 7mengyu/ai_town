@@ -12,9 +12,9 @@ import {
   windows,
 } from '../platform'
 import {
+  CHOICES,
   depthBlurLabels,
   depthBlurNotes,
-  effectiveQuality,
   qualityLabels,
   qualityNotes,
   saveDepthBlur,
@@ -143,6 +143,7 @@ export function createDisplayPage(map: GameMap | undefined, game: boolean): Sett
     pitchRow.hidden = current === undefined
     pitchChoice.set(String(current))
   }
+  if (map) map.onRenderModeChange = syncPitch
   rows.append(pitchRow)
 
   // 失焦模糊：只在有立体场景的地图上有；画质「低」本来就不糊，说明里提一句
@@ -166,7 +167,7 @@ export function createDisplayPage(map: GameMap | undefined, game: boolean): Sett
     blurChoice.set(level)
     if (blurNote)
       blurNote.textContent =
-        effectiveQuality() === 'low' ? '画质「低」时不糊' : depthBlurNotes[level]
+        ['low', 'compat'].includes(storedQuality()) ? '低画质和兼容画面关闭失焦模糊' : depthBlurNotes[level]
   }
   blurRow.hidden = !map?.setDepthBlur
   rows.append(blurRow)
@@ -175,14 +176,14 @@ export function createDisplayPage(map: GameMap | undefined, game: boolean): Sett
   // 画质：只在有立体场景的地图上有意义；即时生效
   const qualityChoice = segmented(
     '画质',
-    (['auto', 'ultra', 'high', 'mid', 'low'] as const).map((value) => ({
+    CHOICES.map((value) => ({
       value,
       label: qualityLabels[value],
     })),
     (value) => {
       const choice = value as QualityChoice
       saveQuality(choice)
-      map?.setRenderQuality?.(effectiveQuality(choice))
+      map?.setRenderQuality?.(choice)
       syncQuality()
       syncBlur()
     }

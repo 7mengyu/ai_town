@@ -1,0 +1,27 @@
+.set-music-resources {
+  display: grid;
+  gap: 8px;
+  max-width: 640px;
+  min-width: 0;
+}
+.set-music-resources p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.set-music-resources progress {
+  width: 100%;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+.set-music-resources [hidden] {
+  display: none;
+}
+.set-music-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.set-music-actions button {
+  max-width: 100%;
+  white-space: normal;
+}

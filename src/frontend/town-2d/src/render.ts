@@ -1,4 +1,6 @@
-import { WeatherLayer } from './weather'
+import type { FlatScene } from './map/flatScene'
+import { prepareGround } from './map/pixel/prepareGround'
+import { storedQuality } from 'town-shared/quality'
 import type { PlaceGrid, ServerMsg } from 'town-shared/protocol'
 import { heightAt, position as spatialPosition, type Spatial } from 'town-shared/spatial'
 import { savedAppearance, defaultAppearance } from 'town-shared/props/appearances'
@@ -50,7 +52,7 @@ import { PROP_HALF, WalkRoutes } from './map/route'
 import { LEGACY_UNITS_PER_METRE, OUTDOOR_SPACE, roomRect } from './map/grid'
 import { village, type MapTheme } from './map/themes'
 import { el } from 'town-shared/svg'
-import type { DepthBlur, Quality } from 'town-shared/quality'
+import type { DepthBlur, QualityChoice } from 'town-shared/quality'
 import type { WeatherKind } from 'town-shared/weather/types'
 // 地图装配：静态图层、人物/气泡、镜头各自拥有状态；公共观察接口保持不变。
 
@@ -84,9 +86,6 @@ export interface TownMapOptions {
 
 export class TownMap {
   readonly weatherSupported = true
-  /** 平面图的天气层：只在立体场景起不来、退回平面像素地面时才有 */
-  private weather?: WeatherLayer
-  /** 最近一份名册，退回平面图时交给天气层 */
   private lastRoster?: Extract<ServerMsg, { type: 'roster' }>
   readonly avatarSupported = true
   readonly avatarLooks = avatarLookOptions
@@ -105,6 +104,7 @@ export class TownMap {
     this.applyMarkerScale()
     if (!active) {
       this.avatarPrompts = []
+      this.flatPrompt = undefined
       this.prompts.clear()
       this.svg.classList.remove('walk-blocked')
     }
@@ -113,21 +113,21 @@ export class TownMap {
    *  放大后沿用人物尺寸比例，名字额外限制为不超过 16 屏幕像素，避免遮住近景。平面观察模式不缩放。 */
   private applyMarkerScale() {
     const screen = this.svg.getScreenCTM()
-    const scaled = this.avatarActive || !!this.hd
+    const scaled = this.avatarActive || !!this.hd || !!this.flat
     this.svg.classList.toggle('scaled-labels', scaled)
     const screenScale = Math.abs(screen?.a || 1)
     // 名字字号 54 个地图单位：化身模式按人物比例缩小，立体场景固定为 16 屏幕像素
     const fixed = 16 / (54 * screenScale)
     const scale = this.avatarActive
       ? Math.min(1, Math.max(0.25, 1 / this.zoom), fixed)
-      : this.hd
+      : this.hd || this.flat
         ? Math.min(1, fixed)
         : 1
     this.svg.style.setProperty('--marker-scale', String(scale))
     // 人的名字另算：化身模式放大到中间一档时会缩到 6、7 像素，手机上认不出是谁，最小留 12 像素
     const readable = 12 / (54 * screenScale)
     this.svg.style.setProperty('--name-scale', String(scaled ? Math.max(scale, readable) : scale))
-    this.residents.setView(this.hd ? VILLAGER_HEIGHT : undefined, scale, screen)
+    this.residents.setView(this.hd || this.flat ? VILLAGER_HEIGHT : undefined, scale, screen)
     this.prompts.setScale(4 * scale)
     this.markerScale = scale
     this.anchorProps()
@@ -136,16 +136,20 @@ export class TownMap {
   /** 人物取名册位置，门取出入口编号对应的门口，道具取图形中心。 */
   setAvatarPrompts(prompts: AvatarPrompt[]) {
     this.avatarPrompts = prompts
+    this.flatPrompt = undefined
+    this.prompts.layer.removeAttribute('transform')
     this.prompts.update(prompts, (p) => {
       const point =
         p.kind === 'person'
-          ? this.residents.getMemberPos(p.target)
+          ? this.getDrawnPos(p.target)
           : p.kind === 'portal'
             ? this.scene.doorAnchor.get(p.target)
             : this.propCenter(p.target)
+      if (this.flat && p.kind === 'person' && point) this.flatPrompt = { id: p.target, anchor: point }
       return point && this.camera.project(point)
     })
   }
+  private flatPrompt?: { id: string; anchor: [number, number] }
   private avatarPrompts: AvatarPrompt[] = []
   private readonly groundLayer = el('g', { class: 'map-ground' })
   private readonly staticLabels = el('g', { class: 'map-labels' })
@@ -211,7 +215,10 @@ export class TownMap {
       this.motion = predicted
         ? new AvatarMotion((space, x, y) => this.walkGrid().clear(space, x, y))
         : null
-      this.hd?.setLiveMotion(this.liveMotion())
+      const motion = this.liveMotion()
+      this.hd?.setLiveMotion(motion)
+      this.flat?.villagers.setLiveMotion(motion)
+      if (this.flat) this.refreshRooms()
       // 先把选路格子建好：第一次走路时才建会卡一下
       if (predicted) setTimeout(() => !this.disposed && this.walkGrid(), 0)
     }
@@ -248,14 +255,20 @@ export class TownMap {
       const id = villager(e.target)
       if (id === this.hoveredId) return
       this.hoveredId = id
-      this.hd?.setPickedVillager(this.selectedId, id)
+      this.pickVillager(this.selectedId, id)
     })
     this.svg.addEventListener('pointerout', (e) => {
       if (!this.hoveredId || villager(e.relatedTarget) === this.hoveredId) return
       this.hoveredId = null
-      this.hd?.setPickedVillager(this.selectedId, null)
+      this.pickVillager(this.selectedId, null)
     })
   }
+  private pickVillager(id: string | null, hover: string | null) {
+    this.hd?.setPickedVillager(id, hover)
+    this.flat?.villagers.setPicked(id, hover)
+    this.flat?.requestDraw()
+  }
+
   private motionId: string | null = null
   /** 给立体场景的本地预测：米制位置换成地图坐标 */
   private liveMotion(): LiveMotion | null {
@@ -273,6 +286,7 @@ export class TownMap {
   /** 本页发出的行走方向和此刻的步速（米 / 秒）：立牌照着它预先走（见 map/avatarMotion.ts） */
   setAvatarMotion(direction: [number, number], metresPerSecond: number) {
     this.motion?.command(direction, metresPerSecond, performance.now())
+    this.flat?.requestDraw()
   }
   avatarAt(): WalkTarget | undefined {
     return this.motion?.current(performance.now())
@@ -289,7 +303,8 @@ export class TownMap {
       }
       if (!hook) this.startWatchLoop()
     }
-    return !!this.hd
+    // 两种场景都接手这个回调，包括正在异步装载的第一帧。
+    return !this.disposed
   }
   /** 立体场景每次画之前：重演拍素材时镜头归导演管（见 director），控制化身时归化身管，
    *  不然跟着「跟随中」的村民 */
@@ -335,11 +350,11 @@ export class TownMap {
   /** 跟随要动起来了：立体场景马上画一帧（每次画之前跟一帧）；没有立体场景时自己逐帧跑 */
   private startWatchLoop() {
     if (!this.watched) return
-    if (this.hd) return this.hd.requestDraw()
+    if (this.hd || this.flat) return this.requestFrame()
     if (this.watchLoop) return
     const loop = (t: number) => {
       this.watchLoop = 0
-      if (!this.watched || this.hd || this.disposed) return
+      if (!this.watched || this.hd || this.flat || this.disposed) return
       this.watchLoop = requestAnimationFrame(loop)
       if (!this.frameHook && !document.hidden) this.followWatched(t)
     }
@@ -369,12 +384,12 @@ export class TownMap {
     const dt = !last || t - last.t > WATCH_STALE_MS ? 0 : Math.min(100, t - last.t)
     return this.camera.follow(p[0], p[1], dt, how, {
       rise: this.watchRise(),
-      velocity: this.hd?.villagerVelocity(w.id) ?? [0, 0],
+      velocity: this.flat?.villagers.velocity(w.id) ?? this.hd?.villagerVelocity(w.id) ?? [0, 0],
     })
   }
   /** 对准人脚下往上多高（立着量的地图单位）：立牌或头像标记高度的一半，人整个在画面正中 */
   private watchRise() {
-    return (this.hd ? VILLAGER_HEIGHT : 108 * this.markerScale) / 2
+    return (this.hd || this.flat ? VILLAGER_HEIGHT : 108 * this.markerScale) / 2
   }
   /** 跟随中缩放的不动点：对准的那一点（人身子中间）此刻在屏幕上的位置；控制化身时不管 */
   private watchAnchor(): [number, number] | undefined {
@@ -388,6 +403,7 @@ export class TownMap {
   /** 下一帧就画（不等节拍）：镜头要开始挪了之类 */
   requestFrame() {
     this.hd?.requestDraw()
+    this.flat?.requestDraw()
   }
   private readonly scene: ReturnType<typeof buildStaticMap>
   private readonly sourceAtlas: Atlas
@@ -421,15 +437,29 @@ export class TownMap {
   private peekCheck: { moving: boolean } | null = null
   /** 立体像素场景；WebGL 不可用或还没加载完时为空，地图退回平面像素图 */
   private hd?: HdScene
+  private flat?: FlatScene
+  private renderQualityChoice = storedQuality()
+  private preparation?: AbortController
+  private readonly groundHash?: string
+  private readonly propHitBoxes = new WeakMap<Element, string[]>()
+  private flatTerrain?: Element
   private disposed = false
   /** 立体场景建好或退回平面图之前，SVG 上只有底色和放大的地名；建好前 svg 带 map-loading */
-  readonly ready: Promise<void>
+  ready: Promise<void>
   private markReady: () => void = () => {}
+  private failReady?: (error: unknown) => void
+  private startReady() {
+    return new Promise<void>((resolve, reject) => {
+      this.markReady = resolve
+      this.failReady = reject
+    })
+  }
 
   constructor(options: TownMapOptions) {
     const { atlas, topology, container } = options
     this.furnished = !!options.furnished
     this.sourceAtlas = atlas
+    this.groundHash = options.persistence?.mapHash
     this.spatial = options.spatial
     this.topology = topology
     this.propDefinitions = new Map(topology.props.map((p) => [p.id, p.definition ?? '']))
@@ -521,7 +551,7 @@ export class TownMap {
         // 平移不改变格子细节档，但进入镜头的地点仍会变；复用已算好的细节状态。
         else if (this.placing && this.placeOverlay)
           this.placeOverlay.setVisible(this.placeDetailOn ? this.placesInView() : [])
-        this.refreshRooms(false, true)
+        this.refreshRooms(false, !(this.flat && zoomed))
         this.checkPeek(true)
       },
       (id) => this.onVillagerClick?.(id),
@@ -584,8 +614,8 @@ export class TownMap {
       { signal }
     )
     this.svg.classList.add('map-loading')
-    this.ready = new Promise((resolve) => (this.markReady = resolve))
-    this.startHd(atlas)
+    this.ready = this.startReady()
+    void this.switchRenderer(this.renderQualityChoice === 'compat')
   }
 
   private loaded() {
@@ -593,43 +623,135 @@ export class TownMap {
     this.markReady()
   }
 
-  /** 立体场景按需加载；加载或建场景失败（比如没有 WebGL）就退回平面像素地面 */
-  private startHd(atlas: Atlas) {
-    void import('./map/hd2d/scene')
-      .then(({ HdScene }) => {
+  /** 装载期间沿用当前画面。每次新选择和销毁都取消前一次挂载。 */
+  private async switchRenderer(flat: boolean): Promise<void> {
+    this.preparation?.abort()
+    if (this.disposed) return
+    if (flat && this.flat) return
+    if (!flat && this.hd) {
+      this.hd.setQualityChoice(this.renderQualityChoice)
+      return
+    }
+    if (!this.failReady && !this.hd && !this.flat && this.ready) this.ready = this.startReady()
+    const loading = this.preparation = new AbortController()
+    const signal = loading.signal
+    const atlas = this.sourceAtlas
+    try {
+      const ground = this.ground ?? await prepareGround(atlas, this.theme, { hash: this.groundHash, signal })
+      if (signal.aborted) return
+      if (flat) {
+        const { FlatScene } = await import('./map/flatScene')
         const container = this.svg.parentElement
-        if (this.disposed || !container || !this.ground) return
-        this.hd = new HdScene(atlas, this.ground, container, this.svg, this.furnished)
-        if (this.lastRoster) this.hd.setGameMode(this.lastRoster.game_mode ?? null, this.walkUnit)
-        this.ground = undefined
-        this.svg.classList.add('hd2d')
-        this.applyMarkerScale()
-        if (this.scenery) this.hd.setScenery(...this.scenery)
-        else if (this.clock) this.hd.setClock(...this.clock)
-        this.rooms.attach(this.svg, this.hd.houses)
-        this.hd.onRoomsClosed = (ids) => {
-          if (this.rooms.closed(ids)) this.refreshRooms()
+        if (signal.aborted || !container) return
+        const shot = this.camera.shot()
+        const whole = this.camera.showingWhole
+        const previous = this.hd
+        const terrain = this.scene.showTerrain(paintGround(ground, true))
+        try {
+          this.flat = new FlatScene(atlas, this.theme, this.groundLayer, container,
+            () => this.paintFlat(), t => this.beforeFrame(t))
+          this.hd = undefined
+          this.showFlat(shot, whole)
+        } catch (error) {
+          terrain.remove()
+          if (this.flat) {
+            this.flat.dispose()
+            this.flat = undefined
+            this.residents.clearSprites()
+            this.svg.classList.remove('compat')
+            this.hd = previous
+            if (previous) {
+              this.attachHd()
+              this.restoreShot(shot, whole)
+            }
+          }
+          throw error
         }
-        this.hd.onTilt = () => this.applyTilt()
-        this.hd.onVillagersMoved = () => this.followVillagers()
-        this.hd.beforeDraw = (t) => this.beforeFrame(t)
-        if (this.watched) this.hd.requestDraw()
-        this.hd.setLiveMotion(this.liveMotion())
-        this.hd.onNotice = (text) => this.onRenderNotice?.(text)
-        this.hd.setPickedVillager(this.selectedId, this.hoveredId)
-        this.syncFocus()
-        this.applyTilt()
-        if (this.viewInsets) this.hd.setFocusInsets(this.viewInsets.top, this.viewInsets.bottom)
-        this.camera.setViewPresets([
-          { label: '街景', title: '低角度看广场与街巷', apply: () => this.showCameraPreset(false) },
-          { label: '俯视', title: '从上方看全镇布局', apply: () => this.showCameraPreset(true) },
-        ])
-      })
-      .catch((error) => {
-        console.warn('立体像素场景未能启动，使用平面地图', error)
-        this.showFlat(atlas)
-      })
-      .finally(() => this.loaded())
+        this.flatTerrain = terrain
+        previous?.dispose()
+        this.peek.pin(null)
+        this.onRenderNotice?.('已启用兼容画面，可在设定的画质选项中切回立体地图。')
+      } else {
+        const { HdScene } = await import('./map/hd2d/scene')
+        const container = this.svg.parentElement
+        if (signal.aborted || !container) return
+        const previous = this.flat
+        const shot = this.camera.shot()
+        const whole = this.camera.showingWhole
+        const hd = new HdScene(atlas, ground, container, this.svg, this.furnished, this.renderQualityChoice)
+        this.hd = hd
+        this.flat = undefined
+        this.svg.classList.remove('compat')
+        try {
+          this.attachHd()
+          if (previous) this.restoreShot(shot, whole)
+        } catch (error) {
+          hd.dispose()
+          this.hd = undefined
+          this.flat = previous
+          if (previous) this.showFlat(shot, whole)
+          throw error
+        }
+        previous?.dispose()
+        this.flatTerrain?.remove()
+        this.flatTerrain = undefined
+        if (previous) {
+          this.residents.clearSprites()
+          this.followVillagers()
+        }
+      }
+      this.ground = undefined
+      cancelAnimationFrame(this.watchLoop)
+      this.watchLoop = 0
+      this.loaded()
+    } catch (error) {
+      if (signal.aborted) return
+      if (!flat) {
+        console.warn('立体像素场景未能启动，使用兼容画面', error)
+        if (!this.flat) return this.switchRenderer(true)
+        this.onRenderNotice?.('当前设备无法启用立体地图，继续使用兼容画面。')
+      } else {
+        console.error('兼容画面未能启动', error)
+        this.onRenderNotice?.('兼容画面未能启动，请在设定中重新选择画质。')
+        if (!this.hd) {
+          this.failReady?.(error)
+          this.failReady = undefined
+        }
+      }
+      return
+    }
+    this.onRenderModeChange?.()
+  }
+
+  private attachHd() {
+    if (!this.hd) return
+    const hd = this.hd
+    hd.onCompatibilityRequired = () => {
+      if (this.hd === hd && this.renderQualityChoice === 'auto') void this.switchRenderer(true)
+    }
+    if (this.lastRoster) this.hd.setGameMode(this.lastRoster.game_mode ?? null, this.walkUnit)
+    this.svg.classList.add('hd2d')
+    this.applyMarkerScale()
+    if (this.scenery) this.hd.setScenery(...this.scenery)
+    else if (this.clock) this.hd.setClock(...this.clock)
+    this.rooms.attach(this.svg, this.hd.houses)
+    this.hd.onRoomsClosed = (ids) => {
+      if (this.rooms.closed(ids)) this.refreshRooms()
+    }
+    this.hd.onTilt = () => this.applyTilt()
+    this.hd.onVillagersMoved = () => this.followVillagers()
+    this.hd.beforeDraw = (t) => this.beforeFrame(t)
+    if (this.watched) this.hd.requestDraw()
+    this.hd.setLiveMotion(this.liveMotion())
+    this.hd.onNotice = (text) => this.onRenderNotice?.(text)
+    this.hd.setPickedVillager(this.selectedId, this.hoveredId)
+    this.syncFocus()
+    this.applyTilt()
+    if (this.viewInsets) this.hd.setFocusInsets(this.viewInsets.top, this.viewInsets.bottom)
+    this.camera.setViewPresets([
+      { label: '街景', title: '低角度看广场与街巷', apply: () => this.showCameraPreset(false) },
+      { label: '俯视', title: '从上方看全镇布局', apply: () => this.showCameraPreset(true) },
+    ])
   }
 
   /** 全镇占的一块：地面、房屋和道路的外框；图集是空的就取整张画布 */
@@ -747,15 +869,53 @@ export class TownMap {
     }
     this.camera.frameArea(area)
   }
-  /** 平面像素地面（带树）垫在 SVG 最底层，天气和昼夜也改由 SVG 天气层画 */
-  private showFlat(atlas: Atlas) {
-    if (this.disposed || !this.ground) return
-    this.scene.showTerrain(paintGround(this.ground, true))
-    this.ground = undefined
-    this.weather = new WeatherLayer(this.svg, atlas)
-    this.svg.insertBefore(this.weather.layer, this.residents.layer)
-    if (this.lastRoster) this.weather.handleMsg(this.lastRoster)
-    if (this.scenery) this.weather.setScenery(...this.scenery)
+  private restoreShot(shot: ReturnType<MapCamera['shot']>, whole: boolean) {
+    if (whole) this.camera.resetView()
+    else this.camera.setShot(shot.center, shot.width)
+  }
+
+  private showFlat(shot: ReturnType<MapCamera['shot']>, whole: boolean) {
+    const flat = this.flat!
+    this.svg.classList.remove('hd2d')
+    this.svg.classList.add('compat')
+    this.groundLayer.removeAttribute('transform')
+    this.drawnProps = []
+    this.rooms.clear()
+    this.camera.setViewPresets([])
+    this.camera.setYaw(0)
+    this.camera.setVerticalScale(1)
+    this.restoreShot(shot, whole)
+    for (const shape of this.scene.props.values()) {
+      const target = shape.querySelector('.prop-art-target, .book-pile-target')
+      const box = target && this.propHitBoxes.get(target)
+      if (target && box) ['x', 'y', 'width', 'height'].forEach((k, i) => target.setAttribute(k, box[i]))
+      shape.classList.remove('modelled')
+      delete shape.dataset.box
+    }
+    this.coverProps(() => false)
+    this.residents.setCovered(() => false)
+    this.residents.setProjection(this.camera.project)
+    this.applyMarkerScale()
+    this.standLabels()
+    this.setAvatarPrompts(this.avatarPrompts)
+    flat.villagers.setLiveMotion(this.liveMotion())
+    flat.villagers.setPicked(this.selectedId, this.hoveredId)
+    flat.setGameMode(this.lastRoster?.game_mode ?? null, this.walkUnit)
+    this.refreshRooms()
+    flat.villagers.step(performance.now())
+    this.paintFlat()
+  }
+
+  private paintFlat() {
+    const flat = this.flat
+    if (!flat) return
+    for (const { member } of this.entries)
+      this.residents.paintSprite(member.id, flat.villagers.sprite(member.id))
+    this.followVillagers()
+    const prompt = this.flatPrompt
+    const at = prompt && flat.villagers.drawnAt(prompt.id)
+    if (prompt && at)
+      this.prompts.layer.setAttribute('transform', `translate(${at[0] - prompt.anchor[0]},${at[1] - prompt.anchor[1]})`)
   }
   /** 地面随俯角倾斜：地图视口纵向压扁，立着的文字按比例拉回，房间名跟着屋顶高度走 */
   private applyTilt() {
@@ -774,7 +934,7 @@ export class TownMap {
   /** 地名、房间名和道具名按俯角拉回；跟着立牌走的道具名和房间名挪动时各自再拉一次 */
   private standLabels() {
     const k = this.hd ? 1 / this.hd.verticalScale : 1
-    for (const label of this.svg.querySelectorAll('.rg, .pl')) {
+    for (const label of this.svg.querySelectorAll(this.flat ? '.rg, .rm, .pl' : '.rg, .pl')) {
       const anchor = this.labelAnchors.get(label)
       if (anchor) {
         const [x, y] = this.camera.project(anchor)
@@ -800,13 +960,23 @@ export class TownMap {
   setScenery(minutes: number, weather: WeatherKind) {
     this.scenery = [minutes, weather]
     this.hd?.setScenery(minutes, weather)
-    this.weather?.setScenery(minutes, weather)
   }
 
   /** 立体场景跟上房子的开合（见 RoomCovers）、村民和道具立牌；fresh 表示刚来了一份名册 */
   private refreshRooms(fresh = false, cameraOnly = false) {
     const hd = this.hd
-    if (!hd) return
+    if (!hd) {
+      if (this.flat) {
+        const people = this.flat.villagers
+        const changed = !cameraOnly && people.sync(this.villagerPlacements(() => false), fresh)
+        const [x, y, w, h] = this.camera.getViewBox()
+        const moved = people.setView(
+          x - VILLAGER_HEIGHT, y - VILLAGER_HEIGHT, x + w + VILLAGER_HEIGHT, y + h + VILLAGER_HEIGHT
+        )
+        if (changed || moved) this.flat.requestDraw()
+      }
+      return
+    }
     const avatar = this.entries.find((e) => e.member.kind === 'avatar')
     const [x, y, w, h] = this.zoom >= 1.5 ? (this.camera?.getViewBox() ?? []) : []
     const changed = this.rooms.update(
@@ -878,6 +1048,8 @@ export class TownMap {
         shape.dataset.box = `${p.width},${p.size}`
         shape.classList.add('modelled')
         const target = shape.querySelector('.prop-art-target, .book-pile-target')
+        if (target && !this.propHitBoxes.has(target))
+          this.propHitBoxes.set(target, ['x', 'y', 'width', 'height'].map(k => target.getAttribute(k)!))
         target?.setAttribute('x', String(-p.width / 2))
         target?.setAttribute('width', String(p.width))
         target?.setAttribute('y', String(-p.size / 2))
@@ -1447,7 +1619,6 @@ export class TownMap {
   }
 
   handleMsg(msg: ServerMsg) {
-    this.weather?.handleMsg(msg)
     if (msg.type === 'roster') {
       this.lastRoster = msg
       this.clock = [
@@ -1456,16 +1627,13 @@ export class TownMap {
       ]
       if (!this.scenery) this.hd?.setClock(...this.clock)
       // 平面图集同样可以开玩法；米制比例沿用行走坐标，不以旧三维 spatial 数据作为门槛。
-      this.hd?.setGameMode(msg.game_mode ?? null, this.walkUnit)
+      ;(this.hd ?? this.flat)?.setGameMode(msg.game_mode ?? null, this.walkUnit)
     }
     if (msg.type === 'population') {
       this.templates = new Map(msg.population.residents.map((r) => [r.id, r.template_id]))
       this.residents.setPopulation(msg.population.residents)
       this.refreshRooms()
     }
-  }
-  disconnect() {
-    this.weather?.disconnect()
   }
   dispose() {
     this.disposed = true
@@ -1474,7 +1642,8 @@ export class TownMap {
     this.peek.stop()
     this.markReady()
     this.hd?.dispose()
-    this.weather?.dispose()
+    this.preparation?.abort()
+    this.flat?.dispose()
     this.positions.dispose()
     this.camera.dispose()
     this.residents.dispose()
@@ -1545,21 +1714,19 @@ export class TownMap {
   }
   onReset() {
     this.lastRoster = undefined
-    this.weather?.reset()
+    this.flat?.setGameMode(null, this.walkUnit)
     this.bubbles.onReset()
     this.entries = []
   }
   setSpeed(speed: number) {
     this.bubbles.setSpeed(speed)
-    this.weather?.setSpeed(speed)
   }
   /** 村民在屏幕上的位置：按画出来的立牌算（比名册晚一点），聊天气泡等跟着人走的东西不超前 */
   getScreenPos(id: string): [number, number] | undefined {
-    const p = this.getMemberPos(id),
+    const p = this.getDrawnPos(id),
       matrix = this.svg.getScreenCTM()
     if (!p || !matrix) return
-    const [dx, dy] = this.hd?.villagerLag(id) ?? [0, 0]
-    const [x, y] = this.camera.project([p[0] + dx, p[1] + dy])
+    const [x, y] = this.camera.project(p)
     const point = new DOMPoint(x, y).matrixTransform(matrix)
     return [point.x, point.y]
   }
@@ -1569,8 +1736,8 @@ export class TownMap {
       a = Math.abs(this.svg.getScreenCTM()?.a || 1)
     if (!p) return
     // 立体场景里头顶撑着伞、冒着符号时，气泡躲开那一截
-    const height = this.hd ? VILLAGER_HEIGHT + this.hd.villagerCrown(id) : 108 * this.markerScale
-    const half = this.hd ? VILLAGER_HALF : 58 * this.markerScale
+    const height = this.hd ? VILLAGER_HEIGHT + this.hd.villagerCrown(id) : this.flat ? VILLAGER_HEIGHT + this.flat.villagers.crown(id) : 108 * this.markerScale
+    const half = this.hd || this.flat ? VILLAGER_HALF : 58 * this.markerScale
     return { x: p[0], feet: p[1], top: p[1] - height * a, half: half * a }
   }
   getMemberPos(id: string) {
@@ -1578,6 +1745,7 @@ export class TownMap {
   }
   /** 立牌此刻画在哪（地图坐标）：立体场景里立牌和名册差一点，平面图上就是名册位置 */
   getDrawnPos(id: string): [number, number] | undefined {
+    if (this.flat) return this.flat.villagers.drawnAt(id) ?? this.residents.getMemberPos(id)
     const p = this.residents.getMemberPos(id)
     const lag = this.hd?.villagerLag(id)
     return p && lag ? [p[0] + lag[0], p[1] + lag[1]] : p
@@ -1614,9 +1782,11 @@ export class TownMap {
   /** 立体场景的俯角；平面地图没有 */
   /** 画面想告诉玩家的一句话（画质自动降档），外壳放进事件栏 */
   onRenderNotice: ((text: string) => void) | null = null
+  onRenderModeChange?: () => void
   /** 地图画质（设定 · 显示） */
-  setRenderQuality(quality: Quality) {
-    this.hd?.setQuality(quality)
+  setRenderQuality(choice: QualityChoice) {
+    this.renderQualityChoice = choice
+    void this.switchRenderer(choice === 'compat')
   }
   /** 失焦模糊（设定 · 显示）；立体场景还没建好时，它建好后自己读存下的那一档 */
   setDepthBlur(level: DepthBlur) {
@@ -1656,13 +1826,13 @@ export class TownMap {
     },
     onFrame: (hook) => {
       this.directorHook = hook
-      this.hd?.requestDraw()
+      this.requestFrame()
     },
   }
   setSelected(id: string | null) {
     this.selectedId = id
     this.residents.setSelected(id)
-    this.hd?.setPickedVillager(id, this.hoveredId)
+    this.pickVillager(id, this.hoveredId)
     const pos = id && this.rosters === 1 ? this.residents.getMemberPos(id) : undefined
     if (pos) {
       this.camera.lookAt(pos[0], pos[1])
@@ -1692,9 +1862,14 @@ export class TownMap {
   /** 立牌比名册晚一点、匀速走：名字和心声泡按名册摆好后，平移回立牌头上，跟着它一起走 */
   private followVillagers() {
     const hd = this.hd
-    if (!hd) return
+    if (!hd && !this.flat) return
     for (const { member } of this.entries) {
-      const worldLag = hd.villagerLag(member.id)
+      let worldLag = hd?.villagerLag(member.id)
+      if (this.flat) {
+        const pos = this.residents.getMemberPos(member.id)
+        const drawn = this.flat.villagers.drawnAt(member.id)
+        if (pos && drawn) worldLag = [drawn[0] - pos[0], drawn[1] - pos[1]]
+      }
       const lag = worldLag && this.camera.project(worldLag)
       this.residents.follow(member.id, lag)
       this.bubbles.follow(member.id, lag)

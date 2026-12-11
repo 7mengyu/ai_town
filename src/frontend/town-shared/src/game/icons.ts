@@ -1,6 +1,6 @@
 // 游戏界面的图标：手绘图集里的格子，或者线条图形。
 // decorateIcons 按模板里的标记给按钮加图标，模板见 game/shell.html。
-const paintedAtlas = new URL('./materials/town-icons-painted-v1.png', import.meta.url).href
+export const paintedAtlas = new URL('./materials/town-icons-painted-v1.png', import.meta.url).href
 const paintedIcons: Record<string, number> = {
   people: 0,
   person: 0,

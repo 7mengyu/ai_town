@@ -1,11 +1,11 @@
-// 地图画质：只影响本机画面，存在浏览器里。「自动」在触屏设备上用「中」，省电、不容易发热。
+// 地图画质只影响本机画面，选择存在浏览器里。
 import { isTouch } from './platform'
 
-export type QualityChoice = 'auto' | 'ultra' | 'high' | 'mid' | 'low'
-export type Quality = Exclude<QualityChoice, 'auto'>
+export type QualityChoice = 'auto' | 'ultra' | 'high' | 'mid' | 'low' | 'compat'
+export type Quality = Exclude<QualityChoice, 'auto' | 'compat'>
 
 const KEY = 'town-2d:hd-quality'
-const CHOICES: QualityChoice[] = ['auto', 'ultra', 'high', 'mid', 'low']
+export const CHOICES: QualityChoice[] = ['auto', 'ultra', 'high', 'mid', 'low', 'compat']
 
 export const qualityLabels: Record<QualityChoice, string> = {
   auto: '自动',
@@ -13,13 +13,15 @@ export const qualityLabels: Record<QualityChoice, string> = {
   high: '高',
   mid: '中',
   low: '低',
+  compat: '兼容',
 }
 export const qualityNotes: Record<QualityChoice, string> = {
-  auto: '按设备选：手机、平板用「中」，电脑用「高」；跑不动时自动降一档',
+  compat: '平面地图，关闭画面特效，保留角色操控、寻路和玩法提示',
+  auto: '手机、平板从「中」开始，电脑从「高」开始，软件渲染从「低」开始；持续卡顿时逐档降低',
   ultra: '给 Apple 芯片和独立显卡的电脑：体积光、倒影更细，散景采样加倍，草丛最密',
   high: '最高 2 倍分辨率：散景景深、体积光和晨雾、水面倒影、多重采样都开',
   mid: '最高 1.5 倍分辨率：两遍高斯的移轴模糊，海面只反射天色，草丛一半',
-  low: '1 倍分辨率：只留地面灯光、时段光色和像素采样，最省电',
+  low: '绘制长边最多 1280 像素，简化水面、光照和动画，静止时按需刷新',
 }
 
 export function storedQuality(): QualityChoice {
@@ -39,14 +41,26 @@ export function saveQuality(choice: QualityChoice) {
   }
 }
 
-/** 实际用的档位 */
-export function effectiveQuality(choice = storedQuality()): Quality {
-  return choice === 'auto' ? (isTouch() ? 'mid' : 'high') : choice
+/** 选择初始档位。软件渲染由已创建的 WebGL 上下文提供名称。 */
+export function effectiveQuality(choice = storedQuality(), renderer = ''): Quality {
+  if (choice === 'compat') return 'low'
+  if (choice !== 'auto') return choice
+  const software = /microsoft basic render driver|\bwarp\b|swiftshader|llvmpipe|softpipe|software (rasterizer|renderer)/i
+  if (software.test(renderer)) return 'low'
+  return isTouch() ? 'mid' : 'high'
 }
 
 /** 这一档的像素比上限 */
 export function pixelRatioCap(quality: Quality) {
   return quality === 'ultra' || quality === 'high' ? 2 : quality === 'mid' ? 1.5 : 1
+}
+
+/** CSS 尺寸不变，只限制立体场景的绘制缓冲。 */
+export function renderPixelRatio(quality: Quality, width: number, height: number, dpr: number) {
+  const ratio = Math.min(dpr, pixelRatioCap(quality))
+  return quality === 'low' && width > 0 && height > 0
+    ? Math.min(ratio, 1280 / Math.max(width, height), Math.sqrt(921600 / (width * height)))
+    : ratio
 }
 
 /** 失焦模糊：画面上离焦点（选中的人）远的地方糊多少。默认「轻」，「电影感」是原来的强度 */

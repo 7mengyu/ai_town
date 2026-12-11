@@ -30,6 +30,13 @@ export class RoomCovers {
     this.key = null
   }
 
+  clear() {
+    this.open.clear()
+    this.shown.clear()
+    this.labels.clear()
+    this.reset()
+  }
+
   /** 俯角或道具变了：下次 update 时重新交给立体场景 */
   reset() {
     this.key = null

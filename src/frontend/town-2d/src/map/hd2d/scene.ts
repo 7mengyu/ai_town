@@ -18,11 +18,10 @@ import { buildStand } from './stand'
 import { fbm, hash, rng } from '../pixel/noise'
 import { Motes } from './motes'
 import { Villagers, type LiveMotion, type VillagerPlacement } from './villagers'
-import type { Badge } from './villagerSigns'
 import { villagerLight } from './villagerLight'
 import { VILLAGER_HALF, VILLAGER_HEIGHT, VILLAGER_SCALE } from './villagerSprite'
 import { Weather3D } from './weather'
-import { gameModeLooks, type GameModeLook } from './gameModes'
+import { landmarkSpot, mountModeLooks, applyModeLooks, gameModeLooks, type GameModeLook } from './gameModes'
 import { daylight } from './daylight'
 import { DOORS } from '../buildings'
 import type { WeatherKind } from 'town-shared/weather/types'
@@ -64,11 +63,11 @@ import { LightMap, type LightSource } from './lightmap'
 import { BokehPass, GlowPass } from './lens'
 import { Reflection, REFLECTION_SKIP, wetReflection } from './reflection'
 import { groundAo, groundOcclusion, wallAo, type Contact } from './ao'
+import { setMaterialLow } from './glsl'
 import { Grass, tuftsOf } from './grass'
 import { Trail } from './trail'
 import { Fauna, shallowsOf } from './fauna'
-import { GpuTimer, PerfOverlay } from './perf'
-import { qualityLabels, storedQuality } from 'town-shared/quality'
+import { AutoQuality, GpuTimer, PerfOverlay, webglRendererName } from './perf'
 import { VolumetricPass } from './volumetric'
 import { pixelMaterial } from './pixelSampling'
 import { landmarkSprites, mapStandees, type PlacedModel } from './landmarks'
@@ -95,10 +94,13 @@ import { onStandee, stand, standee, standeeBatch, texture, type TreePlacement } 
 import type { MapTheme } from '../themes/types'
 import {
   effectiveQuality,
-  pixelRatioCap,
+  qualityLabels,
+  renderPixelRatio,
   storedDepthBlur,
+  storedQuality,
   type DepthBlur,
   type Quality,
+  type QualityChoice,
 } from 'town-shared/quality'
 
 // 立体像素场景：垫在 SVG 下面，镜头跟着 SVG 的视口走。
@@ -170,55 +172,31 @@ function storedYaw() {
   }
 }
 
-/** WebGL 渲染器：像素风不抗锯齿，开阴影和色调映射；画布垫在 SVG 下面 */
-function createRenderer(container: HTMLElement, svg: SVGSVGElement) {
-  // HD-2D 的阴影和后期需要高性能 GPU；默认偏好可能让双显卡电脑选中核显。
-  // 这是 WebGL 标准提示，最终选择仍由浏览器、驱动和系统策略决定，不禁用兼容性回退。
-  const renderer = new THREE.WebGLRenderer({
-    antialias: false,
-    powerPreference: 'high-performance',
-  })
-  const canvas = renderer.domElement
-  canvas.className = 'hd2d-canvas'
-  renderer.setPixelRatio(Math.min(devicePixelRatio, pixelRatioCap(effectiveQuality())))
-  renderer.shadowMap.enabled = true
-  renderer.shadowMap.type = THREE.PCFShadowMap
-  renderer.toneMapping = THREE.ACESFilmicToneMapping
-  container.insertBefore(canvas, svg)
-  return renderer
-}
-
 /** 后期：保留场景深度 → 体积光和雾 → 景深（中档两遍高斯移轴，高档以上散景）→ 泛光 → 调色 → 色调映射 → 胶片 LUT。
  *  体积光在景深之前，雾和光柱跟着虚化；泛光在景深之后，散景光斑也会发光 */
-function createComposer(
-  renderer: THREE.WebGLRenderer,
+function createComposerPasses(
+  composer: EffectComposer,
   scene: THREE.Scene,
   camera: THREE.OrthographicCamera
 ) {
-  const composer = new EffectComposer(renderer)
-  const sceneDepth = new SceneDepthPass(scene, camera)
-  composer.addPass(sceneDepth)
-  const volumetric = new VolumetricPass()
-  volumetric.uniforms.tDepth.value = sceneDepth.depthTexture
-  composer.addPass(volumetric)
-  const tiltShift = [new ShaderPass(tiltShader), new ShaderPass(tiltShader)]
-  tiltShift[1].uniforms.dir.value.set(0, 1)
-  for (const p of tiltShift) {
-    p.uniforms.tDepth.value = sceneDepth.depthTexture
-    composer.addPass(p)
+  // 每个 pass 构造好立即登记；后面的 pass 或尺寸设置失败也能逐个释放。
+  const add = <T extends EffectComposer['passes'][number]>(pass: T): T => {
+    composer.addPass(pass)
+    return pass
   }
-  const bokeh = new BokehPass()
+  const sceneDepth = add(new SceneDepthPass(scene, camera))
+  const volumetric = add(new VolumetricPass())
+  volumetric.uniforms.tDepth.value = sceneDepth.depthTexture
+  const tiltShift = [add(new ShaderPass(tiltShader)), add(new ShaderPass(tiltShader))]
+  tiltShift[1].uniforms.dir.value.set(0, 1)
+  for (const p of tiltShift) p.uniforms.tDepth.value = sceneDepth.depthTexture
+  const bokeh = add(new BokehPass())
   bokeh.uniforms.tDepth.value = sceneDepth.depthTexture
-  composer.addPass(bokeh)
-  const bloom = new GlowPass()
-  composer.addPass(bloom)
-  const grade = new ShaderPass(gradeShader)
-  composer.addPass(grade)
-  composer.addPass(new OutputPass())
-  // 色调映射之后再套风格包的胶片 LUT
-  const finish = new ShaderPass(finishShader)
-  composer.addPass(finish)
-  return { composer, sceneDepth, volumetric, bokeh, bloom, tiltShift, grade, finish }
+  const bloom = add(new GlowPass())
+  const grade = add(new ShaderPass(gradeShader))
+  add(new OutputPass())
+  const finish = add(new ShaderPass(finishShader))
+  return { sceneDepth, volumetric, bokeh, bloom, tiltShift, grade, finish }
 }
 
 /** 窗在墙面贴图上占的列：自发光图里亮着的列连成一段就是一扇窗。返回 [起, 止) 列 */
@@ -260,21 +238,6 @@ function waterGridOf(ground: Ground, outerWater: boolean) {
         cells[((y / WATER_CELL) | 0) * gw + ((x / WATER_CELL) | 0)] = 1
     }
   return { cells, gw, gh, outerWater }
-}
-
-/** 按地点编号找它的地标落在哪儿：和 landmarkSprites 一样取地点格子的外框中心（场景的 x、z 就是地图坐标） */
-function landmarkSpot(atlas: Atlas) {
-  const regions = new Map(atlas.regions.map((r) => [r.id, r]))
-  return (locale: string) => {
-    const r = regions.get(locale)
-    if (!r?.cells.length) return null
-    const xs = r.cells.map(([x]) => x * r.cell_size),
-      ys = r.cells.map(([, y]) => y * r.cell_size)
-    return {
-      x: (Math.min(...xs) + Math.max(...xs) + r.cell_size) / 2,
-      z: (Math.min(...ys) + Math.max(...ys) + r.cell_size) / 2,
-    }
-  }
 }
 
 /** 一栋房子的窗和灯在入夜后什么时候亮（亮灯程度的门槛），按房子编号错开 */
@@ -385,18 +348,22 @@ export class HdScene {
   private readonly beacons: [number, number, number][] = []
   /** 地面哪些像素是水：脚印落在水里是涟漪 */
   private readonly groundWet: { wet: Uint8Array; width: number; height: number }
-  /** GPU 计时（见 perf.ts）：开发版浮层、「自动」画质跑不动时降档 */
+  /** 开发版的 GPU 分段计时和画面实际帧耗时 */
   private readonly gpu: GpuTimer
   private overlay: PerfOverlay | null = null
   /** 此刻用的画质档 */
   private quality: Quality = 'high'
+  private qualityChoice?: QualityChoice
+  private readonly autoQuality = new AutoQuality()
+  private lastMotionDraw?: number
+  /** 上一次真正画到画布的视口；观察器更新镜头时还没有画。 */
+  private drawnViewBox?: string
   /** 失焦模糊的档（见 DEPTH_BLUR） */
   private depthBlur = storedDepthBlur()
-  /** 「自动」画质从什么时候开始量、已经降过几档 */
-  private measureFrom = 0
-  private drops = 0
   /** 画面想告诉玩家的一句话（降了画质），交给外壳放进事件栏 */
   onNotice?: (text: string) => void
+  /** 自动最低档仍然吃力时，由地图决定是否切入兼容画面。 */
+  onCompatibilityRequired?: () => void
   /** 夜里亮灯的程度：日落前后从 0 升到 1，各盏灯按自己的门槛亮起 */
   private lit = 0
   /** 灯塔转动的光束；光束扫到正对镜头时灯室那一闪 */
@@ -517,185 +484,207 @@ export class HdScene {
     private container: HTMLElement,
     private svg: SVGSVGElement,
     /** 屋里摆不摆陈设（只给画面看的桌椅、绿植、地毯）：随应用发的内置地图才摆 */
-    private readonly furnished = false
+    private readonly furnished = false,
+    qualityChoice = storedQuality()
   ) {
-    const { seed, decor, theme } = ground
-    this.theme = theme
-    this.looks = gameModeLooks(theme)
-    this.renderer = createRenderer(container, svg)
-    this.modeLayer.className = 'mode-layer'
-    this.modeLayer.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden'
-    container.append(this.modeLayer)
-    for (const look of this.looks) look.mount?.(this.modeLayer)
-    this.scene.add(this.flat)
-    this.center = [atlas.canvas.width / 2, atlas.canvas.height / 2]
+    try {
+      const { seed, decor, theme } = ground
+      this.theme = theme
+      this.looks = gameModeLooks(theme)
+      this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' })
+      this.renderer.domElement.className = 'hd2d-canvas'
+      this.renderer.shadowMap.enabled = true
+      this.renderer.shadowMap.type = THREE.PCFShadowMap
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping
+      container.insertBefore(this.renderer.domElement, svg)
+      mountModeLooks(this.looks, this.modeLayer, container)
+      this.scene.add(this.flat)
+      this.center = [atlas.canvas.width / 2, atlas.canvas.height / 2]
 
-    this.fog = new THREE.FogExp2(theme.light.sky.day, FOG_DENSITY * theme.light.fog)
-    this.weather = new Weather3D(this.scene, this.flat, ground, seed)
-    this.weather.reflectPuddles(this.reflection.uniforms)
-    this.trail = new Trail(ground.width, ground.height)
-    this.weather.useTrail(this.trail.uniforms)
-    this.groundWet = { wet: ground.wet, width: ground.width, height: ground.height }
-    // 主镜头也看「不进倒影」的那一层（地面、海、积水、粒子）
-    this.camera.layers.enable(REFLECTION_SKIP)
-    this.horizon = new Horizon(
-      this.scene,
-      { x0: fromPx(0), z0: fromPx(0), x1: fromPx(ground.width), z1: fromPx(ground.height) },
-      seed,
-      theme.islet
-    )
-    this.upright.push((t) => this.horizon.setTilt(t))
-    this.scene.add(this.smoke.group)
-    this.upright.push((t) => this.smoke.setTilt(t))
-    this.houses = atlas.spaces.filter((s) => s.id !== OUTDOOR_SPACE).map((s) => houseOf(s, theme))
-    this.ruins = (atlas.ruins ?? []).map((r) => ruinOf(r, theme))
-    this.pavilions = ground.pavilions
-    this.fountains = fountainsOf(atlas)
-    // 光照图先建好：后面建的地面、墙和立牌的材质都要接上它
-    this.lightmap = new LightMap(ground.width, ground.height, [...this.houses, ...this.ruins])
-    const sea = this.addGround(ground)
-    if (ground.spring.some(Boolean)) {
-      const quality = effectiveQuality()
-      const density = quality === 'low' ? 0.35 : quality === 'mid' ? 0.6 : 1
-      this.steam = new SpringSteam(ground.spring, ground.width, ground.height, seed, density)
-      this.lightmap.shade(this.steam.mesh.material as THREE.Material, 'standee')
-      this.steam.mesh.layers.set(REFLECTION_SKIP)
-      this.scene.add(this.steam.mesh)
-      this.upright.push((t) => this.steam!.setTilt(t))
-      // 池水的青光照到池边的雪上
-      const teal = new THREE.Color('#2fb8c0').convertSRGBToLinear().multiplyScalar(0.55)
-      for (const [x, y] of springShore(ground.spring, ground.width, ground.height))
-        this.lightSources.push({ kind: 'lamp', x, y, reach: 26 * PIXEL, color: teal, on: 0.02 })
-    }
-    this.seaTime = sea.time
-    this.seaSparkle = sea.sparkle
-    this.springGlow = sea.springGlow
-    this.seaPath = sea.sunPath
-    const glowMap = new THREE.CanvasTexture(glowCanvas())
-    glowMap.colorSpace = THREE.SRGBColorSpace
-    this.glowMap = glowMap
-    this.addHouses(atlas, glowMap)
-    this.addRuins()
-    this.addPiers(ground, glowMap, seed)
-    this.addBridges(ground, seed)
-    this.addStands(atlas, seed)
-    // 地标立牌和散落物先占地，剩下的空地再撒树、放微粒
-    const open = this.placeStandees(atlas, ground, seed)
-    for (const look of this.looks) look.addToScene?.(this.scene, landmarkSpot(atlas))
-    const clear = { width: ground.width, height: ground.height, open }
-    this.addTrees(decor, clear, seed)
-    this.addLamps(atlas, ground.wet, ground.width, glowMap)
-    this.lightmap.setSources(this.lightSources)
-    // 房子、树根、灯杆、地标脚下的遮蔽烘进地面；粗格子记下哪里有水，没水时不画倒影
-    if (this.landMaterial)
-      groundAo(
-        this.landMaterial,
-        groundOcclusion(ground.width, ground.height, [...this.houses, ...this.ruins], this.contacts)
+      this.fog = new THREE.FogExp2(theme.light.sky.day, FOG_DENSITY * theme.light.fog)
+      this.weather = new Weather3D(this.scene, this.flat, ground, seed)
+      this.weather.reflectPuddles(this.reflection.uniforms)
+      this.trail = new Trail(ground.width, ground.height)
+      this.weather.useTrail(this.trail.uniforms)
+      this.groundWet = { wet: ground.wet, width: ground.width, height: ground.height }
+      // 主镜头也看「不进倒影」的那一层（地面、海、积水、粒子）
+      this.camera.layers.enable(REFLECTION_SKIP)
+      this.horizon = new Horizon(
+        this.scene,
+        { x0: fromPx(0), z0: fromPx(0), x1: fromPx(ground.width), z1: fromPx(ground.height) },
+        seed,
+        theme.islet
       )
-    this.waterGrid = waterGridOf(ground, theme.outer !== 'seabed')
-    // 草丛：冰雪里大多埋在雪下，废土里稀疏一些
-    const grassDensity = theme.outer === 'ice' ? 0.35 : theme.outer === 'seabed' ? 0.6 : 1
-    this.grass = new Grass(
-      tuftsOf(decor, clear, seed, grassDensity, mownLawn(theme)),
-      theme,
-      this.tilt
-    )
-    Object.assign(this.grass.uniforms, this.weather.windUniforms, this.trail.uniforms)
-    this.lightmap.shade(this.grass.surface, 'standee')
-    for (const look of this.looks) look.shadeStanding(this.grass.surface, 'thing')
-    this.grass.group.traverse((o) => o.layers.set(REFLECTION_SKIP))
-    this.scene.add(this.grass.group)
-    this.upright.push((t) => this.grass.setTilt(t))
-    this.fauna = new Fauna(
-      {
-        box: { x0: fromPx(0), z0: fromPx(0), x1: fromPx(ground.width), z1: fromPx(ground.height) },
-        docks: ground.docks,
-        flowers: decor.vegetation.filter((v) => v.kind === 'flowers').map((v) => [v.x, v.y]),
-        shallows: theme.outer === 'sea' ? shallowsOf(ground) : [],
-        chimneys: this.chimneyMouths,
-        towers: this.beacons,
-        center: this.center,
-        flocks: atlas.flocks ?? (theme.vultures ? carrionFlocks(this.carrion, seed) : []),
-      },
-      theme,
-      seed,
-      this.tilt
-    )
-    // 鱼落水的地方起一圈涟漪
-    this.fauna.onSplash = (x, y) => this.trail.add([{ x, y, water: true }])
-    this.scene.add(this.fauna.group)
-    this.upright.push((t) => this.fauna.setTilt(t))
-    // 花树四周萤火虫成群（立牌自己说聚多少，见 addLandmarks）
-    this.motes = new Motes(clear, seed, theme.motes, this.swarms)
-    this.motes.points.layers.set(REFLECTION_SKIP)
-    this.scene.add(this.motes.points)
-    // 落花：花瓣从花冠里飘下来；身边有水的，水面上浮几片（往镜头这边多找一些，那边看得见）
-    if (this.petalSources.length) {
-      const afloat: [number, number][] = []
-      const random = rng(seed + 63)
-      for (const s of this.petalSources) {
-        const reach = s.r * 1.55
-        let found = 0
-        for (let k = 0; k < (s.afloat ?? 0) * 24 && found < s.afloat!; k++) {
-          const x = s.x + (random() - 0.5) * 2 * reach,
-            y = s.y + 60 + (random() - 0.3) * reach * 1.16
-          if (ground.wet[pxIndex(x, y, ground.width)] !== 1) continue
-          afloat.push([x, y])
-          found++
-        }
-      }
-      this.petals = new Petals(this.petalSources, afloat, PETAL.pale, PETAL.deep, seed)
-      this.petals.points.layers.set(REFLECTION_SKIP)
-      this.scene.add(this.petals.points)
-    }
-    this.scene.fog = this.fog
-    this.setupSun(atlas)
-    const post = createComposer(this.renderer, this.scene, this.camera)
-    this.composer = post.composer
-    this.sceneDepth = post.sceneDepth
-    // 画场景之前先画倒影：这时镜头已经按这一帧挪好
-    this.sceneDepth.prepare = (renderer) => {
-      this.gpu.time('踩踏图', () => {
-        this.trail.add(this.footprints())
-        this.trail.update(renderer, this.weather.snowFalling)
+      this.upright.push((t) => this.horizon.setTilt(t))
+      this.scene.add(this.smoke.group)
+      this.upright.push((t) => {
+        if (this.quality !== 'low') this.smoke.setTilt(t)
       })
-      // 第一帧主画面还没画过阴影贴图：这时画倒影（倒影里不更新阴影），带阴影的材质采样到的是空贴图，
-      // 整批绘制被丢掉，Chrome 报几百条“纹理格式和采样器类型对不上”，报满上限后后面真的 WebGL 错误也不报了。
-      // 这一帧先不画倒影，下一帧照常
-      this.gpu.time('倒影', () =>
-        this.reflection.render(
-          renderer,
-          this.scene,
-          this.camera,
-          this.viewTarget,
-          !!this.sun.shadow.map && (this.waterVisible || this.weather.wetLevel > 0.05)
+      this.houses = atlas.spaces.filter((s) => s.id !== OUTDOOR_SPACE).map((s) => houseOf(s, theme))
+      this.ruins = (atlas.ruins ?? []).map((r) => ruinOf(r, theme))
+      this.pavilions = ground.pavilions
+      this.fountains = fountainsOf(atlas)
+      // 光照图先建好：后面建的地面、墙和立牌的材质都要接上它
+      this.lightmap = new LightMap(ground.width, ground.height, [...this.houses, ...this.ruins])
+      const sea = this.addGround(ground)
+      if (ground.spring.some(Boolean)) {
+        const quality = effectiveQuality(qualityChoice)
+        const density = quality === 'mid' ? 0.6 : 1
+        this.steam = new SpringSteam(ground.spring, ground.width, ground.height, seed, density)
+        this.lightmap.shade(this.steam.mesh.material as THREE.Material, 'standee')
+        this.steam.mesh.layers.set(REFLECTION_SKIP)
+        this.scene.add(this.steam.mesh)
+        this.upright.push((t) => {
+          if (this.quality !== 'low') this.steam!.setTilt(t)
+        })
+        // 池水的青光照到池边的雪上
+        const teal = new THREE.Color('#2fb8c0').convertSRGBToLinear().multiplyScalar(0.55)
+        for (const [x, y] of springShore(ground.spring, ground.width, ground.height))
+          this.lightSources.push({ kind: 'lamp', x, y, reach: 26 * PIXEL, color: teal, on: 0.02 })
+      }
+      this.seaTime = sea.time
+      this.seaSparkle = sea.sparkle
+      this.springGlow = sea.springGlow
+      this.seaPath = sea.sunPath
+      const glowMap = new THREE.CanvasTexture(glowCanvas())
+      glowMap.colorSpace = THREE.SRGBColorSpace
+      this.glowMap = glowMap
+      this.addHouses(atlas, glowMap)
+      this.addRuins()
+      this.addPiers(ground, glowMap, seed)
+      this.addBridges(ground, seed)
+      this.addStands(atlas, seed)
+      // 地标立牌和散落物先占地，剩下的空地再撒树、放微粒
+      const open = this.placeStandees(atlas, ground, seed)
+      for (const look of this.looks) look.addToScene?.(this.scene, landmarkSpot(atlas))
+      const clear = { width: ground.width, height: ground.height, open }
+      this.addTrees(decor, clear, seed)
+      this.addLamps(atlas, ground.wet, ground.width, glowMap)
+      this.lightmap.setSources(this.lightSources)
+      // 房子、树根、灯杆、地标脚下的遮蔽烘进地面；粗格子记下哪里有水，没水时不画倒影
+      if (this.landMaterial)
+        groundAo(
+          this.landMaterial,
+          groundOcclusion(ground.width, ground.height, [...this.houses, ...this.ruins], this.contacts)
         )
+      this.waterGrid = waterGridOf(ground, theme.outer !== 'seabed')
+      // 草丛：冰雪里大多埋在雪下，废土里稀疏一些
+      const grassDensity = theme.outer === 'ice' ? 0.35 : theme.outer === 'seabed' ? 0.6 : 1
+      this.grass = new Grass(
+        tuftsOf(decor, clear, seed, grassDensity, mownLawn(theme)),
+        theme,
+        this.tilt
       )
+      Object.assign(this.grass.uniforms, this.weather.windUniforms, this.trail.uniforms)
+      this.lightmap.shade(this.grass.surface, 'standee')
+      for (const look of this.looks) look.shadeStanding(this.grass.surface, 'thing')
+      this.grass.group.traverse((o) => o.layers.set(REFLECTION_SKIP))
+      this.scene.add(this.grass.group)
+      this.upright.push((t) => {
+        if (this.quality !== 'low') this.grass.setTilt(t)
+      })
+      this.fauna = new Fauna(
+        {
+          box: { x0: fromPx(0), z0: fromPx(0), x1: fromPx(ground.width), z1: fromPx(ground.height) },
+          docks: ground.docks,
+          flowers: decor.vegetation.filter((v) => v.kind === 'flowers').map((v) => [v.x, v.y]),
+          shallows: theme.outer === 'sea' ? shallowsOf(ground) : [],
+          chimneys: this.chimneyMouths,
+          towers: this.beacons,
+          center: this.center,
+          flocks: atlas.flocks ?? (theme.vultures ? carrionFlocks(this.carrion, seed) : []),
+        },
+        theme,
+        seed,
+        this.tilt
+      )
+      // 鱼落水的地方起一圈涟漪
+      this.fauna.onSplash = (x, y) => this.trail.add([{ x, y, water: true }])
+      this.scene.add(this.fauna.group)
+      this.upright.push((t) => {
+        if (this.quality !== 'low') this.fauna.setTilt(t)
+      })
+      // 花树四周萤火虫成群（立牌自己说聚多少，见 addLandmarks）
+      this.motes = new Motes(clear, seed, theme.motes, this.swarms)
+      this.motes.points.layers.set(REFLECTION_SKIP)
+      this.scene.add(this.motes.points)
+      // 落花：花瓣从花冠里飘下来；身边有水的，水面上浮几片（往镜头这边多找一些，那边看得见）
+      if (this.petalSources.length) {
+        const afloat: [number, number][] = []
+        const random = rng(seed + 63)
+        for (const s of this.petalSources) {
+          const reach = s.r * 1.55
+          let found = 0
+          for (let k = 0; k < (s.afloat ?? 0) * 24 && found < s.afloat!; k++) {
+            const x = s.x + (random() - 0.5) * 2 * reach,
+              y = s.y + 60 + (random() - 0.3) * reach * 1.16
+            if (ground.wet[pxIndex(x, y, ground.width)] !== 1) continue
+            afloat.push([x, y])
+            found++
+          }
+        }
+        this.petals = new Petals(this.petalSources, afloat, PETAL.pale, PETAL.deep, seed)
+        this.petals.points.layers.set(REFLECTION_SKIP)
+        this.scene.add(this.petals.points)
+      }
+      this.scene.fog = this.fog
+      this.setupSun(atlas)
+      this.composer = new EffectComposer(this.renderer)
+      const post = createComposerPasses(this.composer, this.scene, this.camera)
+      this.sceneDepth = post.sceneDepth
+      // 画场景之前先画倒影：这时镜头已经按这一帧挪好
+      this.sceneDepth.prepare = (renderer) => {
+        this.gpu.time('踩踏图', () => {
+          this.trail.add(this.footprints())
+          this.trail.update(renderer, this.weather.snowFalling)
+        })
+        // 第一帧主画面还没画过阴影贴图：这时画倒影（倒影里不更新阴影），带阴影的材质采样到的是空贴图，
+        // 整批绘制被丢掉，Chrome 报几百条“纹理格式和采样器类型对不上”，报满上限后后面真的 WebGL 错误也不报了。
+        // 这一帧先不画倒影，下一帧照常
+        this.gpu.time('倒影', () =>
+          this.reflection.render(
+            renderer,
+            this.scene,
+            this.camera,
+            this.viewTarget,
+            !!this.sun.shadow.map && (this.waterVisible || this.weather.wetLevel > 0.05)
+          )
+        )
+      }
+      this.sceneDepth.onResize = (w, h) => this.reflection.setSize(w, h)
+      this.bloom = post.bloom
+      this.bokeh = post.bokeh
+      this.volumetric = post.volumetric
+      this.volumetric.uniforms.tLight.value = this.lightmap.texture
+      this.volumetric.uniforms.lightSize.value.set(ground.width * PIXEL, ground.height * PIXEL)
+      this.tiltShift = post.tiltShift
+      this.grade = post.grade
+      this.finish = post.finish
+      this.finish.uniforms.tLook.value = lookTexture(theme.light.look)
+      this.gpu = new GpuTimer(this.renderer)
+      if (import.meta.env.DEV && new URLSearchParams(location.search).has('hd-perf')) this.timePasses()
+      document.addEventListener('visibilitychange', this.pauseQualitySampling, { signal: this.abort.signal })
+      const views = new MutationObserver(() => this.syncView())
+      this.observers.push(views)
+      views.observe(svg, { attributes: true, attributeFilter: ['viewBox'] })
+      const sizes = new ResizeObserver(() => this.resize())
+      this.observers.push(sizes)
+      sizes.observe(container)
+      this.setQualityChoice(qualityChoice)
+      this.installPitchControls()
+      this.applyTilt()
+      this.resize()
+      this.applyLight()
+      this.ticker = requestAnimationFrame(this.loop)
+    } catch (error) {
+      // new 没有返回时调用方拿不到句柄，构造者负责回收自己的部分场景。
+      try {
+        this.dispose()
+      } catch (cleanupError) {
+        console.warn('释放未完成的立体场景时出错', cleanupError)
+      }
+      throw error
     }
-    this.sceneDepth.onResize = (w, h) => this.reflection.setSize(w, h)
-    this.bloom = post.bloom
-    this.bokeh = post.bokeh
-    this.volumetric = post.volumetric
-    this.volumetric.uniforms.tLight.value = this.lightmap.texture
-    this.volumetric.uniforms.lightSize.value.set(ground.width * PIXEL, ground.height * PIXEL)
-    this.tiltShift = post.tiltShift
-    this.grade = post.grade
-    this.finish = post.finish
-    this.finish.uniforms.tLook.value = lookTexture(theme.light.look)
-    this.gpu = new GpuTimer(this.renderer)
-    this.timePasses(import.meta.env.DEV && new URLSearchParams(location.search).has('hd-perf'))
-    this.measureFrom = performance.now()
-    const views = new MutationObserver(() => this.syncView())
-    views.observe(svg, { attributes: true, attributeFilter: ['viewBox'] })
-    const sizes = new ResizeObserver(() => this.resize())
-    sizes.observe(container)
-    this.observers.push(views, sizes)
-    this.ticker = requestAnimationFrame(this.loop)
-    this.setQuality(effectiveQuality())
-    this.installPitchControls()
-    this.applyTilt()
-    this.resize()
-    this.applyLight()
   }
 
   /** 每栋房子的外壳和室内，门口一团暖光；屋里的落脚点和家具换到世界坐标，隔墙按它们的分布砌 */
@@ -801,34 +790,78 @@ export class HdScene {
     this.scene.add(this.hemi, this.sun, this.sun.target)
   }
 
-  /** 节拍：跟着屏幕刷新走。玩家操控的人在走、镜头在动、有操作要马上画时每帧都画（最多每秒 60 帧），
+  /** 节拍：跟着屏幕刷新走。人物在走、镜头在动、有操作要马上画时每帧都画（最多每秒 60 帧），
    *  不然每秒约 30 拍（60Hz 屏隔一帧一拍），环境变化只在拍上画。帧距均匀，走路才匀；一帧最多画一遍 */
   private loop = (t: number) => {
     this.ticker = requestAnimationFrame(this.loop)
-    const fast =
-      this.dirty ||
-      this.cameraMoving ||
-      this.focusMoving ||
-      this.roomsMoving ||
-      this.villagers.liveActive()
-    if (fast ? t - this.lastDraw >= MOTION_MS : t - this.lastTick >= BEAT_MS) this.tick(t, fast)
+    const moving = this.focusMoving || this.roomsMoving || this.villagers.active()
+    const fast = this.dirty || this.cameraMoving || moving || (this.quality === 'low' && this.ambient)
+    if (fast ? t - this.lastDraw < MOTION_MS : t - this.lastTick < BEAT_MS) return
+    const { clientWidth, clientHeight } = this.container
+    if (document.hidden || !clientWidth || !clientHeight || this.container.closest('[hidden]')) {
+      this.pauseQualitySampling()
+      return
+    }
+    if (this.container.closest('.map-preview') && document.querySelector('dialog[open]:modal')) {
+      this.pauseQualitySampling()
+      if (!this.drawn) this.tick(t, fast)
+      return
+    }
+    const previous = this.lastMotionDraw
+    const previousViewBox = this.drawnViewBox
+    const start = performance.now()
+    if (this.overlay) this.gpu.on = true
+    let drew: boolean
+    try {
+      drew = this.tick(t, fast)
+    } finally {
+      if (this.overlay) this.gpu.on = false
+    }
+    if (!drew) {
+      this.pauseQualitySampling()
+      return
+    }
+    const end = performance.now()
+    const cpuMs = end - start
+    const viewMoved = previousViewBox !== undefined && previousViewBox !== this.drawnViewBox
+    const motionFrame = moving || this.cameraMoving || viewMoved
+    const intervalMs = motionFrame && previous !== undefined ? t - previous : undefined
+    if (motionFrame) this.lastMotionDraw = t
+    if (this.overlay) {
+      this.gpu.endFrame()
+      this.overlay.update(end, cpuMs, intervalMs)
+    }
+    const change = this.autoQuality.sample(this.quality, end, cpuMs, intervalMs)
+    if (!change) return
+    if (change.next === 'compatibility') {
+      this.onCompatibilityRequired?.()
+      return
+    }
+    this.setQuality(change.next)
+    this.onNotice?.(
+      `画面有点吃力（每帧约 ${change.averageMs.toFixed(0)} 毫秒），这次先把画质降到「${qualityLabels[change.next]}」；设定 · 显示里可以改`
+    )
+  }
+
+  private pauseQualitySampling = () => {
+    this.lastMotionDraw = undefined
+    this.autoQuality.pause()
   }
 
   /** 村民走动、水面波纹、空气微粒和天气按节拍推进，画面有变化（或 fast）才重画。
-   *  页面隐藏或地图没显示出来时停下；要求减少动画时海、微粒和树都不动，只有村民走动和天气变化时重画 */
-  private tick(t: number, fast = false) {
+   *  要求减少动画时海、微粒和树都不动，只有村民走动和天气变化时重画 */
+  private tick(t: number, fast: boolean): boolean {
     const dt = Math.min(0.1, (t - this.lastTick) / 1000)
     this.lastTick = t
-    if (document.hidden || !this.container.clientWidth) return
-    // 模态框操作不需要持续重画背后的选镇预览；保留首帧初始化和关闭后的恢复。
-    if (
-      this.drawn &&
-      this.container.closest('.map-preview') &&
-      document.querySelector('dialog[open]:modal')
-    )
-      return
     if (this.roomsMoving) this.stepRooms(t)
-    let changed = fast || this.villagers.active() || this.villagers.pending()
+    if (this.quality === 'low') {
+      const changed = fast || this.ambient
+      this.ambient = false
+      if (changed) this.draw(t)
+      else this.villagers.advanceClock(t)
+      return changed
+    }
+    let changed = fast || this.villagers.pending()
     const weather = this.weather.step(dt, t / 1000, this.day)
     // 闪电：在外面的人吓一跳
     const bolt = this.weather.flash > 0.5
@@ -857,25 +890,36 @@ export class HdScene {
       changed = true
     }
     if (changed) this.draw(t)
+    return changed
   }
 
   /** 画一帧：立牌先摆到这一帧那一刻的位置，名字跟上；镜头按立牌挪好、读进立体镜头，再画 */
   private draw(t: number) {
     this.lastDraw = t
+    this.lastMotionDraw = undefined
+    const low = this.quality === 'low'
     // 人的头发跟着风场摆，要求减少动画时呼吸、眨眼这些小动作也停
-    this.villagers.setAir(this.weather.calm, this.swayAt)
+    if (!low) this.villagers.setAir(this.weather.calm, this.swayAt)
     if (this.villagers.step(t)) this.onVillagersMoved?.()
     // 提着的灯笼是会走的灯：人走到哪，光照图上那一块跟着重画；打着伞的人头顶不落雨
-    this.lightmap.setCarried(this.villagers.lanterns(), this.lanternColor)
-    if (this.weather.rainLevel > 0) this.weather.setUmbrellas(this.villagers.umbrellas())
-    this.lightmap.render(this.renderer)
+    if (!low) {
+      this.lightmap.setCarried(this.villagers.lanterns(), this.lanternColor)
+      if (this.weather.rainLevel > 0) this.weather.setUmbrellas(this.villagers.umbrellas())
+      this.lightmap.render(this.renderer)
+    }
     this.cameraMoving = this.beforeDraw?.(t) ?? false
-    this.stepFocus(t)
-    this.finish.uniforms.seed.value = (t * 0.37) % 100
+    if (!low) {
+      this.stepFocus(t)
+      this.finish.uniforms.seed.value = (t * 0.37) % 100
+    }
     this.syncView()
     this.dirty = false
-    this.composer.render()
+    if (low) {
+      if (this.gpu.on) this.gpu.time('场景', () => this.renderer.render(this.scene, this.camera))
+      else this.renderer.render(this.scene, this.camera)
+    } else this.composer.render()
     this.drawn = true
+    this.drawnViewBox = this.viewBox
   }
 
   /** 当场画一帧，把画布正中间（和小图同样长宽比的那块）缩成 width×height 的小图。这一帧不画失焦模糊，
@@ -1029,19 +1073,61 @@ export class HdScene {
     this.readView()
   }
 
+  /** 设置选择即时生效，切回自动时重新识别这张画布的 WebGL 后端。 */
+  setQualityChoice(choice: QualityChoice) {
+    if (this.qualityChoice === choice) return
+    this.qualityChoice = choice
+    this.setQuality(effectiveQuality(choice, choice === 'auto' ? webglRendererName(this.renderer) : ''))
+    this.lastMotionDraw = undefined
+    this.autoQuality.reset(choice, performance.now())
+  }
+
   /** 画质：低档直接画场景，不拷贝深度颜色目标，关掉泛光、景深、色差和颗粒；中档是两遍高斯的移轴模糊；
    *  高档以上换成散景景深、打开体积光和雾 */
-  setQuality(quality: Quality) {
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, pixelRatioCap(quality)))
-    this.composer.setPixelRatio(this.renderer.getPixelRatio())
+  private setQuality(quality: Quality) {
     const low = quality === 'low',
       mid = quality === 'mid'
+    const switchLow = low !== (this.quality === 'low')
+    if (this.overlay && quality !== this.quality) {
+      this.gpu.reset()
+      this.overlay.reset()
+    }
+    this.quality = quality
+    if (switchLow) {
+      this.renderer.shadowMap.enabled = !low
+      this.scene.fog = low ? null : this.fog
+      this.scene.traverse((o) => {
+        const material = (o as THREE.Mesh).material
+        if (Array.isArray(material)) for (const m of material) setMaterialLow(m, low)
+        else if (material) setMaterialLow(material, low)
+      })
+      this.weather.setLowQuality(low)
+      this.lightmap.setLowQuality(low)
+      this.villagers.setLowQuality(low)
+      this.models?.setLowQuality(low)
+      this.horizon.setLowQuality(low)
+      const visible = !low
+      this.motes.points.visible = this.smoke.group.visible = visible
+      if (this.steam) this.steam.mesh.visible = visible
+      if (this.petals) this.petals.points.visible = visible
+      for (const s of this.sprays) s.points.visible = visible
+      for (const b of this.beams) b.visible = visible
+      for (const { sprite } of this.glows) sprite.visible = visible
+      for (const { sprite } of this.flares) sprite.visible = visible
+      for (const look of this.looks) look.setLowQuality?.(low)
+      if (low) {
+        this.focusMoving = this.bolt = false
+        if (this.roomsMoving) this.stepRooms(performance.now())
+        for (const b of this.flipbooks) for (const m of b.maps) m.offset.x = 0
+      } else {
+        for (const place of this.upright) place(this.tilt)
+      }
+    }
     this.bloom.enabled = !low
     this.sceneDepth.captureDepth = !low
     // 倒影镜头和多重采样只在高档以上；中档海面只反射天色和日光路径。
     // 2 倍像素比的屏幕本身就够细，再开 4× 多重采样看不出差别、渲染目标却要多占几百兆，只在 1.5 倍以下开
     this.reflection.enabled = !low && !mid
-    this.sceneDepth.setSamples(!low && !mid && this.renderer.getPixelRatio() < 1.6 ? 4 : 0)
     // 极致档：体积光和倒影更细、散景采样加倍
     const ultra = quality === 'ultra'
     this.bokeh.taps = ultra ? 48 : 24
@@ -1049,16 +1135,16 @@ export class HdScene {
     this.reflection.setScale(ultra ? 0.5 : 0.34)
     // 草丛中档一半；踩踏和小动物低档不要
     this.grass.setDensity(low ? 0 : mid ? 0.5 : 1)
+    this.fauna.setEnabled(!low && !this.reduceMotion.matches)
     this.trail.enabled = !low
     // 村民按像素法线分明暗、头发高光、金属闪点：高档以上
     villagerLight.uShape.value = low || mid ? 0 : 1
-    this.quality = quality
     this.enableBlurPasses()
     this.volumetric.enabled = !low && !mid
     this.finish.uniforms.grain.value = low ? 0 : mid ? 0.025 : 0.035
     this.finish.uniforms.aberration.value = low || mid ? 0 : 0.012
-    this.resize()
     this.applyLight()
+    this.resize()
   }
 
   /** 失焦模糊换档（设定 · 显示） */
@@ -1128,6 +1214,7 @@ export class HdScene {
   }
 
   private updateTiltShift() {
+    if (this.quality === 'low') return
     const pr = this.renderer.getPixelRatio()
     const near = Math.min(1, TILT_SHIFT_VIEW_HEIGHT / this.viewHeight)
     // 低角度保留前、中、后景层次；转向俯视时逐渐收小离焦，方便读地图与选中人物。
@@ -1310,6 +1397,7 @@ export class HdScene {
       },
       { signal }
     )
+    signal.addEventListener('abort', () => stop(), { once: true })
     this.container.addEventListener('pointerup', stop, { signal })
     this.container.addEventListener('pointercancel', stop, { signal })
     this.container.addEventListener('lostpointercapture', stop, { signal })
@@ -1645,15 +1733,17 @@ export class HdScene {
           opacity: 0,
         })
       )
+      sprite.visible = this.quality !== 'low'
       sprite.scale.set(size, size, 1)
       const near = 6 * PIXEL
-      this.upright.push((t) =>
+      this.upright.push((t) => {
+        if (this.quality === 'low') return
         sprite.position.set(
           at.x + near * t.yawSin * t.cos,
           at.y + near * t.sin,
           at.z + near * t.yawCos * t.cos
         )
-      )
+      })
       group.add(sprite)
       return sprite
     }
@@ -2061,9 +2151,11 @@ export class HdScene {
     )
     // 沿立牌的方向抬高，屏幕上正好高出 texelsUp 个像素；lift 是立牌底下垫高的世界单位（栈桥上的灯）
     this.upright.push((t) => {
+      if (this.quality === 'low') return
       onStandee(sprite, x, y, texelsUp, t, 40)
       sprite.position.y += lift
     })
+    sprite.visible = this.quality !== 'low'
     sprite.scale.set(size, size, 1)
     this.scene.add(sprite)
     this.glows.push({ sprite, on })
@@ -2337,10 +2429,7 @@ export class HdScene {
     const key = view ? `${metre}|${JSON.stringify(view)}` : ''
     if (key === this.gameModeKey) return
     this.gameModeKey = key
-    for (const look of this.looks) look.apply(view, metre)
-    const badges = new Map<string, Badge>()
-    for (const look of this.looks) look.badges?.().forEach((badge, id) => badges.set(id, badge))
-    this.villagers.setBadges(badges)
+    this.villagers.setBadges(applyModeLooks(this.looks, view, metre))
     this.ambient = true
   }
   private gameModeKey = ''
@@ -2442,18 +2531,22 @@ export class HdScene {
         this.glowing.push({ material, on })
       },
       glow: (x, y, z, size, on) => {
+        const visible = this.quality !== 'low'
         const sprite = new THREE.Sprite(
           new THREE.SpriteMaterial({
             map: this.glowMap,
             blending: THREE.AdditiveBlending,
             depthWrite: false,
             transparent: true,
-            opacity: this.lightmap.level(on) * 0.3,
+            opacity: visible ? this.lightmap.level(on) * 0.3 : 0,
           })
         )
+        sprite.visible = visible
         sprite.scale.set(size, size, 1)
-        onStandee(sprite, x, z, 0, this.tilt, 40)
-        sprite.position.y += y
+        if (visible) {
+          onStandee(sprite, x, z, 0, this.tilt, 40)
+          sprite.position.y += y
+        }
         this.scene.add(sprite)
         this.modelGlows.add({ sprite, on, at: [x, y, z] })
         return sprite
@@ -2469,6 +2562,7 @@ export class HdScene {
         this.applyLight(false)
       },
     }))
+    models.setLowQuality(this.quality === 'low')
     this.weather.shade(models.topOut, { snow: 1, wet: 0.5 })
     this.weather.shade(models.sideOut, { snow: 0, wet: 0.5 })
     for (const [top, side] of [
@@ -2486,6 +2580,7 @@ export class HdScene {
     models.setTilt(this.tilt)
     this.upright.push((t) => {
       models.setTilt(t)
+      if (this.quality === 'low') return
       for (const g of this.modelGlows) {
         onStandee(g.sprite, g.at[0], g.at[2], 0, t, 40)
         g.sprite.position.y += g.at[1]
@@ -2651,13 +2746,14 @@ export class HdScene {
       r.at = now
       r.moving = this.roomsMoving = true
     }
+    if (this.quality === 'low' && this.roomsMoving) this.stepRooms(now)
     this.request()
   }
 
   /** 开合中的房子走到这一帧：室内的墙从开始掀到屋顶盖严一直立着，外壳全去掉了才藏起来，
    *  屋里的灯和窗光在溶解过半时换。走完盖回的告诉地图（刚要掀又盖回、还没动过的也算） */
   private stepRooms(t: number) {
-    const span = this.reduceMotion.matches ? 0 : DISSOLVE_MS
+    const span = this.quality === 'low' || this.reduceMotion.matches ? 0 : DISSOLVE_MS
     const closed: string[] = []
     let moving = false
     for (const [id, r] of this.reveals) {
@@ -2732,6 +2828,18 @@ export class HdScene {
     const sky = phase(L.sky)
     this.fog.color.copy(sky)
     this.renderer.setClearColor(sky)
+    // 窗和灯罩按各自的门槛错开亮；屋顶夜里按自身颜色微亮，看清房子靠天光和对比度
+    for (const g of this.glowing)
+      (g.material as THREE.MeshLambertMaterial).emissiveIntensity = this.lightmap.level(g.on) * 0.9
+    for (const m of this.moonlit) m.emissiveIntensity = night * ROOF_NIGHT_GLOW
+    for (const m of this.selfLit) m.emissiveIntensity = lerp(0.3, 0.55, Math.max(night, twilight))
+    this.renderer.toneMappingExposure = lerp(1.3, 1.12, day) + twilight * 0.12
+    villagerLight.uFloorTint.value.setRGB(0.012, 0.018, 0.04).multiplyScalar(night)
+    if (now) this.request()
+    else this.ambient = true
+    if (this.quality === 'low') return
+    for (const g of this.glows) g.sprite.material.opacity = this.lightmap.level(g.on) * 0.3
+    for (const g of this.modelGlows) g.sprite.material.opacity = this.lightmap.level(g.on) * 0.3
     // 远景：高处的天色比海雾深、偏蓝，傍晚带一点暖色，阴天往海雾色靠；远山是压暗的海雾色
     const top = phase(L.top, 0.45).lerp(sky, overcast * 0.7)
     const hill = sky
@@ -2740,13 +2848,6 @@ export class HdScene {
       .lerp(color(L.hill), 0.35 * day)
     this.horizon.setColors(sky, top, hill)
     this.reflection.uniforms.uReflSky.value.copy(top)
-    // 窗、灯罩和光晕按各自的门槛错开亮；屋顶夜里按自身颜色微亮，看清房子靠天光和对比度
-    for (const g of this.glowing)
-      (g.material as THREE.MeshLambertMaterial).emissiveIntensity = this.lightmap.level(g.on) * 0.9
-    for (const g of this.glows) g.sprite.material.opacity = this.lightmap.level(g.on) * 0.3
-    for (const g of this.modelGlows) g.sprite.material.opacity = this.lightmap.level(g.on) * 0.3
-    for (const m of this.moonlit) m.emissiveIntensity = night * ROOF_NIGHT_GLOW
-    for (const m of this.selfLit) m.emissiveIntensity = lerp(0.3, 0.55, Math.max(night, twilight))
     this.seaSparkle.value = lerp(0.3, 1, day) * (1 - cloud * 0.9)
     // 温泉白天只是微微透亮，天越黑越显出青光；白汽被池水从底下映成青色
     this.springGlow.value = lerp(0.12, 1, Math.max(night, twilight * 0.8))
@@ -2782,7 +2883,6 @@ export class HdScene {
       0.02 * night + 0.016 * twilight
     )
     this.grade.uniforms.sat.value = L.saturation - cloud * 0.25 - twilight * 0.05 + snow * 0.06
-    this.renderer.toneMappingExposure = lerp(1.3, 1.12, day) + twilight * 0.12
     // 立牌轮廓光：太阳在画面上的方向（镜头的右、上分量），侧光、逆光时亮，傍晚最明显
     const { sin: ps, cos: pc, yawSin: ys, yawCos: yc } = this.tilt
     const sx = dir.dot(new THREE.Vector3(yc, 0, -ys)),
@@ -2794,7 +2894,6 @@ export class HdScene {
     // 村民的像素法线按太阳在画面上的方向分明暗；夜里给人一个最暗下限，偏一点蓝
     villagerLight.uSunScreen.value.set(sx, sy, sz)
     villagerLight.uSunUp.value = day
-    villagerLight.uFloorTint.value.setRGB(0.012, 0.018, 0.04).multiplyScalar(night)
     this.lightmap.setRim(
       new THREE.Vector2(sx, sy).normalize(),
       this.sun.color.clone().multiplyScalar(this.sun.intensity * rim * 0.6),
@@ -2821,8 +2920,6 @@ export class HdScene {
       const glow = new THREE.Color(0.22, 0.48, 0.62).multiplyScalar(this.lit * 0.8)
       for (const s of this.sprays) s.setLight(light, glow)
     }
-    if (now) this.request()
-    else this.ambient = true
   }
 
   /** 视野里有没有水：视野四角在地面上的外接框碰到有水的格子，或者伸出了地面画布（外面都是海） */
@@ -2857,86 +2954,39 @@ export class HdScene {
     })
   }
 
-  /** GPU 计时：开发版地址带 ?hd-perf 时按 pass 量、右上角显示；不然只在「自动」画质的测量期整帧量一次 */
-  private timePasses(perPass: boolean) {
+  /** 开发版 ?hd-perf 显示实际绘制耗时，以及可用的 GPU 分段计时。 */
+  private timePasses() {
     const gpu = this.gpu
+    this.overlay = new PerfOverlay(this.container, gpu)
     if (!gpu.available) return
-    if (perPass) {
-      gpu.on = true
-      this.overlay = new PerfOverlay(this.container, gpu)
-      const names = new Map<object, string>([
-        [this.volumetric, '体积光'],
-        [this.bokeh, '散景'],
-        [this.bloom, '泛光'],
-        [this.grade, '调色'],
-        [this.finish, 'LUT 颗粒'],
-      ])
-      for (const p of this.tiltShift) names.set(p, '移轴')
-      for (const pass of this.composer.passes) {
-        if (pass === this.sceneDepth) continue
-        const label = names.get(pass) ?? '色调映射'
-        const render = pass.render.bind(pass) as (...args: unknown[]) => void
-        pass.render = ((...args: unknown[]) =>
-          gpu.time(label, () => render(...args))) as typeof pass.render
+    const names = new Map<object, string>([
+      [this.volumetric, '体积光'],
+      [this.bokeh, '散景'],
+      [this.bloom, '泛光'],
+      [this.grade, '调色'],
+      [this.finish, 'LUT 颗粒'],
+    ])
+    for (const p of this.tiltShift) names.set(p, '移轴')
+    for (const pass of this.composer.passes) {
+      if (pass === this.sceneDepth) continue
+      const label = names.get(pass) ?? '色调映射'
+      const render = pass.render.bind(pass) as (...args: unknown[]) => void
+      pass.render = ((...args: unknown[]) =>
+        gpu.time(label, () => render(...args))) as typeof pass.render
+    }
+    // 场景：倒影和踩踏图先各量各的，再量场景本身（计时查询不能嵌套）
+    const scene = this.sceneDepth
+    const render = scene.render.bind(scene) as (...args: unknown[]) => void
+    scene.render = ((...args: unknown[]) => {
+      const prepare = scene.prepare
+      prepare?.(args[0] as THREE.WebGLRenderer)
+      scene.prepare = undefined
+      try {
+        gpu.time('场景', () => render(...args))
+      } finally {
+        scene.prepare = prepare
       }
-      // 场景：倒影和踩踏图先各量各的，再量场景本身（计时查询不能嵌套）
-      const scene = this.sceneDepth
-      const render = scene.render.bind(scene) as (...args: unknown[]) => void
-      scene.render = ((...args: unknown[]) => {
-        const prepare = scene.prepare
-        prepare?.(args[0] as THREE.WebGLRenderer)
-        scene.prepare = undefined
-        try {
-          gpu.time('场景', () => render(...args))
-        } finally {
-          scene.prepare = prepare
-        }
-      }) as typeof scene.render
-    }
-    const render = this.composer.render.bind(this.composer)
-    this.composer.render = (deltaTime?: number) => {
-      const measuring = !perPass && this.measuring()
-      if (!perPass) gpu.on = measuring
-      if (measuring) gpu.begin('整帧')
-      render(deltaTime)
-      if (measuring) gpu.end()
-      gpu.endFrame()
-      this.overlay?.update(performance.now())
-      this.checkBudget()
-    }
-  }
-
-  /** 画质选「自动」时，开头半分钟量帧耗时（最多降两档） */
-  private measuring() {
-    return (
-      storedQuality() === 'auto' && this.drops < 2 && performance.now() - this.measureFrom < 30000
-    )
-  }
-
-  /** 「自动」画质跑不动：最近 45 帧的平均 GPU 耗时超过本档预算两成就降一档，在事件栏说一声 */
-  private checkBudget() {
-    if (!this.measuring()) return
-    const avg = this.gpu.average(45)
-    if (avg === undefined) return
-    // 高档以上按 60 帧算，中档按节拍的 30 帧算
-    const budget = { ultra: 16.7, high: 16.7, mid: 33, low: Infinity }[this.quality]
-    if (avg <= budget * 1.2) return
-    const next: Quality | null =
-      this.quality === 'ultra'
-        ? 'high'
-        : this.quality === 'high'
-          ? 'mid'
-          : this.quality === 'mid'
-            ? 'low'
-            : null
-    if (!next) return
-    this.drops++
-    this.gpu.frames.length = 0
-    this.measureFrom = performance.now()
-    this.setQuality(next)
-    this.onNotice?.(
-      `画面有点吃力（每帧约 ${avg.toFixed(0)} 毫秒），这次先把画质降到「${qualityLabels[next]}」；设定 · 显示里可以改`
-    )
+    }) as typeof scene.render
   }
 
   /** 天上和空气里的东西跟着时段走：日月星辰、彩虹、闪电、海面的日光路径，体积光的雾和光柱 */
@@ -3047,14 +3097,6 @@ export class HdScene {
     this.viewHeight = screenH
     const unitPx = this.renderer.domElement.width / w
     this.dissolveCell.value = Math.max(1, unitPx * PIXEL)
-    this.motes.setScale(unitPx)
-    this.petals?.setScale(unitPx)
-    for (const s of this.sprays) s.setScale(unitPx)
-    this.weather.setView(target.x, target.z, w, h, screenH, unitPx, sin, cos, yawSin, yawCos)
-    this.horizon.setView(target.x, target.z, w)
-    // 日光路径从画面下沿（朝镜头那一侧的地面）出发
-    this.seaPath.uPathFrom.value.set(target.x + (yawSin * h) / 2, target.z + (yawCos * h) / 2)
-    this.seaPath.uPathFade.value = h
     // 正交镜头的距离不改变画面，只决定雾气：按演示页，视野越大离得越远、雾越浓
     const distance = Math.min(screenH * CAMERA_DISTANCE_PER_VIEW_HEIGHT, MAX_CAMERA_DISTANCE)
     cam.near = -40000
@@ -3065,35 +3107,53 @@ export class HdScene {
       .add(new THREE.Vector3(yawSin * cos, sin, yawCos * cos).multiplyScalar(distance))
     cam.lookAt(target)
     cam.updateProjectionMatrix()
-    this.volumetric.setView(cam)
     this.viewTarget.copy(target)
-    this.grass.setScale(unitPx)
-    this.fauna.setScale(unitPx)
     this.villagers.setTexelPx(unitPx * PIXEL * VILLAGER_SCALE)
     // 看得见的地面范围（转过方位角时取外接框），外面留一圈：镜头外的人不重画贴图。
     // 村民位置是地图坐标，中心要用转回地图的 target；vx、vy 是转过方位角的视口坐标，转过角度后差得很远
     const reach = (Math.abs(yawCos) + Math.abs(yawSin)) * Math.max(w, h) * 0.5 + VILLAGER_HEIGHT * 2
     this.villagers.setView(target.x - reach, target.z - reach, target.x + reach, target.z + reach)
-    this.reflection.uniforms.uReflStreak.value.set(-yawSin, -yawCos).multiplyScalar(6 * PIXEL)
-    this.waterVisible = this.waterInView(target, w, h)
-    this.updateTiltShift()
+    if (this.quality !== 'low') {
+      this.motes.setScale(unitPx)
+      this.petals?.setScale(unitPx)
+      for (const s of this.sprays) s.setScale(unitPx)
+      this.weather.setView(target.x, target.z, w, h, screenH, unitPx, sin, cos, yawSin, yawCos)
+      this.horizon.setView(target.x, target.z, w)
+      // 日光路径从画面下沿（朝镜头那一侧的地面）出发
+      this.seaPath.uPathFrom.value.set(target.x + (yawSin * h) / 2, target.z + (yawCos * h) / 2)
+      this.seaPath.uPathFade.value = h
+      this.volumetric.setView(cam)
+      this.grass.setScale(unitPx)
+      this.fauna.setScale(unitPx)
+      this.reflection.uniforms.uReflStreak.value.set(-yawSin, -yawCos).multiplyScalar(6 * PIXEL)
+      this.waterVisible = this.waterInView(target, w, h)
+      this.updateTiltShift()
+    }
     this.request()
   }
 
   private resize() {
     const { clientWidth: w, clientHeight: h } = this.container
     if (!w || !h) return
-    this.renderer.setSize(w, h)
-    this.composer.setSize(w, h)
-    const pr = this.renderer.getPixelRatio()
-    for (const p of this.tiltShift) p.uniforms.res.value.set(w * pr, h * pr)
-    this.updateTiltShift()
+    const pr = renderPixelRatio(this.quality, w, h, devicePixelRatio)
+    const low = this.quality === 'low'
+    this.renderer.setDrawingBufferSize(w, h, pr)
+    this.sceneDepth.setSamples(!low && this.quality !== 'mid' && pr < 1.6 ? 4 : 0)
+    if (!low) {
+      if (this.composerPixelRatio !== pr) {
+        this.composerPixelRatio = pr
+        this.composer.setPixelRatio(pr)
+      }
+      this.composer.setSize(w, h)
+      for (const p of this.tiltShift) p.uniforms.res.value.set(w * pr, h * pr)
+    }
     this.readView()
     // 改尺寸（右栏开合、窗口缩放、换画质）会清空画布：当场补画，不等下一帧。
     // 尺寸监听在浏览器绘制前回调，等下一帧再画，中间这一帧画布就是空的：
     // Safari 和 mac 版露出底下的浅色页面，像白屏闪一下，Chrome 是黑一下
     if (this.drawn) this.draw(performance.now())
   }
+  private composerPixelRatio?: number
 
   /** 操作带来的变化（拖地图、换角度、开合屋顶）下一帧就画，不等节拍 */
   private request() {
@@ -3101,46 +3161,52 @@ export class HdScene {
   }
 
   dispose() {
-    cancelAnimationFrame(this.ticker)
-    for (const batch of this.treeBatches) batch.dispose()
+    if (this.abort.signal.aborted) return
+    if (this.ticker) cancelAnimationFrame(this.ticker)
     this.abort.abort()
-    this.weather.dispose()
-    this.groundSnowMap?.dispose()
-    this.props.dispose()
-    this.models?.dispose()
+    for (const observer of this.observers) observer.disconnect()
     this.pitchControl?.remove()
     this.modeLayer.remove()
-    this.villagers.dispose()
-    for (const o of this.observers) o.disconnect()
-    this.scene.traverse((o) => {
-      // 灯连同阴影贴图（太阳的是 4096×4096）一起释放
-      if (o instanceof THREE.Light) o.dispose()
-      const mesh = o as THREE.Mesh
-      mesh.geometry?.dispose()
-      const mats = Array.isArray(mesh.material)
-        ? mesh.material
-        : mesh.material
-          ? [mesh.material]
-          : []
-      for (const m of mats) {
-        for (const v of Object.values(m)) if (v instanceof THREE.Texture) v.dispose()
-        m.dispose()
-      }
-    })
-    this.lightmap.dispose()
-    this.reflection.dispose()
-    this.grass.dispose()
-    this.trail.dispose()
-    this.fauna.dispose()
-    this.gpu.dispose()
     this.overlay?.dispose()
-    ;(this.finish.uniforms.tLook.value as THREE.Texture | null)?.dispose()
-    // composer.dispose 只释放它自己的两张渲染目标，泛光等各个 pass 的渲染目标和材质要逐个释放
-    for (const pass of this.composer.passes) pass.dispose()
-    this.composer.dispose()
-    this.renderer.dispose()
-    // 立即交还 WebGL 上下文，不等垃圾回收；否则选图页多点几张图就会超过浏览器的上下文上限
-    this.renderer.forceContextLoss()
-    this.renderer.domElement.remove()
+    try {
+      this.gpu?.dispose()
+      this.weather?.dispose()
+      for (const batch of this.treeBatches) batch.dispose()
+      this.groundSnowMap?.dispose()
+      this.props.dispose()
+      this.models?.dispose()
+      this.villagers.dispose()
+      this.scene.traverse((o) => {
+        // 灯连同阴影贴图一起释放。
+        if (o instanceof THREE.Light) o.dispose()
+        const mesh = o as THREE.Mesh
+        mesh.geometry?.dispose()
+        const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : []
+        for (const m of mats) {
+          for (const v of Object.values(m)) if (v instanceof THREE.Texture) v.dispose()
+          m.dispose()
+        }
+      })
+      this.lightmap?.dispose()
+      this.reflection.dispose()
+      this.grass?.dispose()
+      this.trail?.dispose()
+      this.fauna?.dispose()
+      ;(this.finish?.uniforms.tLook.value as THREE.Texture | null)?.dispose()
+      if (this.composer) {
+        // composer 只释放自己的渲染目标，各个已登记的 pass 独立释放。
+        for (const pass of this.composer.passes) pass.dispose()
+        this.composer.dispose()
+      }
+    } finally {
+      if (this.renderer) {
+        this.renderer.domElement.remove()
+        try {
+          this.renderer.dispose()
+        } finally {
+          this.renderer.forceContextLoss()
+        }
+      }
+    }
   }
 }
